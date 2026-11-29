@@ -3,6 +3,7 @@
 // Extracted from IntelligenceManager to decouple LLM logic from state management.
 
 import { endsMidSentence, latestInterviewerQuestion, MID_SENTENCE_MAX_GAP_MS } from './llm/splitQuestionJoin';
+import { wasSpokenOverOtherParty, turnsWithoutUserLines } from './llm/overlappingTurns';
 import { EventEmitter } from 'events';
 import { LLMHelper } from './LLMHelper';
 import { SessionTracker, TranscriptSegment, SuggestionTrigger, ContextItem } from './SessionTracker';
@@ -139,6 +140,13 @@ export class IntelligenceEngine extends EventEmitter {
     // Interviewer words heard recently — used to recognise speaker→mic echo.
     private recentInterviewerWords: Array<{ words: Set<string>; at: number }> = [];
     private readonly ECHO_WINDOW_MS = 8000;
+    // Mic lines said over the interviewer (#775): the newest interviewer final, the user's
+    // speech time from before the current mic utterance (restored when that utterance turns
+    // out to be echo / crosstalk), and the overlapped lines kept out of answer transcripts.
+    private lastInterviewerFinal: { text: string; timestamp: number } | null = null;
+    private userUtteranceOpen = false;
+    private userSpeechTimeBeforeUtterance = 0;
+    private overlappedUserLines: Array<{ text: string; timestamp: number }> = [];
     private readonly AUTO_ANSWER_DEDUPE_MS = 20000;
 
     // The what-to-say answer currently streaming into the UI, so a newer generation
@@ -427,6 +435,16 @@ export class IntelligenceEngine extends EventEmitter {
         return covered >= 0.6;
     }
 
+    /**
+     * The current mic utterance ended. When it was not the user speaking (echo or a
+     * line said over the interviewer), its interims must not count as user speech:
+     * restore the speech time from before it started.
+     */
+    private closeUserUtterance(notTheUser: boolean): void {
+        if (this.userUtteranceOpen && notTheUser) this.lastUserSpeechTime = this.userSpeechTimeBeforeUtterance;
+        this.userUtteranceOpen = false;
+    }
+
     private clearStatementTimer(): void {
         if (this.statementTimer !== null) {
             clearTimeout(this.statementTimer);
@@ -467,12 +485,42 @@ export class IntelligenceEngine extends EventEmitter {
     handleTranscript(segment: TranscriptSegment, skipRefinementCheck: boolean = false): void {
         if (segment.speaker === 'interviewer' && segment.text.trim()) {
             this.rememberInterviewerSpeech(segment.text);
+            if (segment.final) this.lastInterviewerFinal = { text: segment.text.trim(), timestamp: segment.timestamp };
         } else if (segment.speaker === 'user' && this.isLikelyEcho(segment.text)) {
             // Without headphones the mic re-captures the interviewer from the speakers.
             // Treating that as the user talking blocked every auto-answer (user-speaking
             // suppression) and duplicated the interviewer's words as "ME" in the context.
-            if (segment.final) console.log(`[IntelligenceEngine] Ignoring mic echo of interviewer: "${segment.text.substring(0, 60)}"`);
+            if (segment.final) {
+                console.log(`[IntelligenceEngine] Ignoring mic echo of interviewer: "${segment.text.substring(0, 60)}"`);
+                // Earlier interims of this utterance may not have looked like echo yet.
+                this.closeUserUtterance(true);
+            }
             return;
+        }
+
+        // Issue #775: a mic final that lands sooner after the interviewer's final than it
+        // takes to say it was spoken over them (crosstalk, or their words re-transcribed
+        // differently, which the word-overlap echo check above cannot see). It is not the
+        // user speaking up: it does not suppress or break the auto-answer chain, is not a
+        // follow-up request, and stays out of answer transcripts. The session keeps it.
+        let spokenOverInterviewer = false;
+        if (segment.speaker === 'user' && segment.text.trim()) {
+            if (!this.userUtteranceOpen) {
+                this.userUtteranceOpen = true;
+                this.userSpeechTimeBeforeUtterance = this.lastUserSpeechTime;
+            }
+            if (segment.final) {
+                spokenOverInterviewer = wasSpokenOverOtherParty(
+                    { text: segment.text, timestamp: segment.timestamp },
+                    this.lastInterviewerFinal,
+                );
+                this.closeUserUtterance(spokenOverInterviewer);
+                if (spokenOverInterviewer) {
+                    console.log(`[IntelligenceEngine] Mic line overlapped the interviewer (${segment.timestamp - (this.lastInterviewerFinal?.timestamp ?? 0)}ms after their final) — not treated as the user's turn: "${segment.text.substring(0, 60)}"`);
+                    this.overlappedUserLines.push({ text: segment.text.trim(), timestamp: segment.timestamp });
+                    if (this.overlappedUserLines.length > 20) this.overlappedUserLines.shift();
+                }
+            }
         }
 
         const result = this.session.handleTranscript(segment);
@@ -503,12 +551,12 @@ export class IntelligenceEngine extends EventEmitter {
                         : this.END_OF_TURN_SILENCE_MS);
                 }
             }
-        } else if (segment.speaker === 'user' && segment.text.trim()) {
+        } else if (segment.speaker === 'user' && segment.text.trim() && !spokenOverInterviewer) {
             this.lastUserSpeechTime = Date.now();
         }
 
         // Check for follow-up intent if user is speaking
-        if (result && !skipRefinementCheck && result.role === 'user' && this.session.getLastAssistantMessage()) {
+        if (result && !skipRefinementCheck && !spokenOverInterviewer && result.role === 'user' && this.session.getLastAssistantMessage()) {
             const { isRefinement, intent } = detectRefinementIntent(segment.text.trim());
             if (isRefinement) {
                 this.runFollowUp(intent, segment.text.trim());
@@ -699,11 +747,13 @@ export class IntelligenceEngine extends EventEmitter {
                 }
             }
 
-            const transcriptTurns = contextItems.map(item => ({
+            // Mic lines said over the interviewer (#775) stay out of this answer's transcript:
+            // kept in, "[ME]: <crosstalk>" still steered answers away from the interviewer's question.
+            const transcriptTurns = turnsWithoutUserLines(contextItems.map(item => ({
                 role: item.role,
                 text: item.text,
                 timestamp: item.timestamp
-            }));
+            })), this.overlappedUserLines);
 
             // 20 turns ≈ the last few Q&A exchanges; older material comes in via the session summary.
             const preparedTranscript = prepareTranscriptForWhatToAnswer(transcriptTurns, 20);
@@ -1309,6 +1359,10 @@ export class IntelligenceEngine extends EventEmitter {
         this.turnChain = [];
         this.turnStartedAt = 0;
         this.recentInterviewerWords = [];
+        this.lastInterviewerFinal = null;
+        this.userUtteranceOpen = false;
+        this.userSpeechTimeBeforeUtterance = 0;
+        this.overlappedUserLines = [];
         this.clearStatementTimer();
         this.lastUserSpeechTime = 0;
         this.lastAutoQuestion = '';
