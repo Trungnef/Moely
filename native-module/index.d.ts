@@ -54,6 +54,12 @@ export declare function getInputDevices(): Array<AudioDeviceInfo>
 
 export declare function getOutputDevices(): Array<AudioDeviceInfo>
 
+export interface NativeCaptureLogLine {
+  /** Wall-clock ms since the Unix epoch when the line was written. */
+  atMs: number
+  message: string
+}
+
 export interface OutputDevicePeak {
   id: string
   peak: number
@@ -75,6 +81,9 @@ export interface OutputRouteProbe {
  * probe as "no evidence".
  */
 export declare function probeOutputRoutes(): Promise<OutputRouteProbe>
+
+/** Returns and clears the buffered capture lifecycle lines, oldest first. */
+export declare function takeNativeCaptureLog(): Array<NativeCaptureLogLine>
 
 /**
  * Validates an existing Dodo Payments license key against the live API.

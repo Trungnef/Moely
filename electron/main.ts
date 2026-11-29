@@ -1384,10 +1384,17 @@ export class AppState {
     let firstChunkAt = 0;
     let zerofillLatched = false;       // true once a non-zero peak has been observed (detector off)
     let zerofillTriggered = false;     // true once we've already broadcast — prevent repeats
-    capture.on('start', armStuckWatchdog);
-    capture.on('stop', () => {
+    const disarmStuckWatchdog = () => {
       if (stuckTimer) { clearTimeout(stuckTimer); stuckTimer = null; }
-    });
+    };
+    capture.on('start', armStuckWatchdog);
+    capture.on('stop', disarmStuckWatchdog);
+    // A system-audio 'error' means the native thread has ended (init failed,
+    // or the OS stopped the stream), and the wrapper emits no 'stop' for it.
+    // Left armed, the watchdog fired 8 s later on the dead capture (the one
+    // recovery leaves in place after giving up) with a misleading "no audio
+    // detected" banner over a capture that never started.
+    capture.on('error', disarmStuckWatchdog);
     // Inter-chunk gap tracking. Normal cadence is one 20ms chunk every 20ms
     // (so ~50/sec). A gap >2s while the meeting is active and the capture is
     // still wired indicates a transient route change (AirPods plug/unplug,
@@ -2300,8 +2307,10 @@ export class AppState {
 
         this._systemAudioSuccessfulRestarts++;
         this._systemAudioConsecutiveFailures = 0;
+        // start() only queues native init; whether it worked shows up as
+        // "(Recovery) SystemAudio->STT: chunk #1" or as the next error here.
         console.log(
-          `[AudioRecovery] SystemAudioCapture recreated successfully (total restarts: ${this._systemAudioSuccessfulRestarts}).`,
+          `[AudioRecovery] SystemAudioCapture recreated; native init running (total restarts: ${this._systemAudioSuccessfulRestarts}).`,
         );
       } catch (recoveryErr: any) {
         console.error(`[AudioRecovery] Recovery attempt #${this._systemAudioRecoveryAttempts} failed:`, recoveryErr);
