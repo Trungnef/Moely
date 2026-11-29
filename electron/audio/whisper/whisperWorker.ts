@@ -18,6 +18,11 @@ import { parentPort } from 'worker_threads';
 import { normalizeGain } from './audioResampler';
 import { localSttTuningFor } from './localSttTuning';
 import { looksLikeLoop, NO_SPEECH_THRESHOLD, noSpeechProbability, noSpeechTokenId, whisperMaxNewTokens } from './whisperSilenceGuard';
+import { trustSystemCertificates } from '../../utils/systemCertificates';
+
+// Model downloads run on this thread, and the CA list is per thread. Blocking:
+// the download starts right after init, so the store must be in place first.
+trustSystemCertificates({ blocking: true });
 
 // Whisper language name (LANG_MAP values) -> the ISO code in its
 // <|xx|> language token, for the teacher-forced log-probability prefix.

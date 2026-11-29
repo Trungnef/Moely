@@ -2,9 +2,17 @@ import { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, shell, systemPref
 import path from "path"
 import fs from "fs"
 import { autoUpdater } from "electron-updater"
+import { trustSystemCertificates } from "./utils/systemCertificates"
 if (!app.isPackaged) {
   require('dotenv').config();
 }
+
+// Antivirus HTTPS scanning and corporate TLS inspection re-sign connections
+// with a root that lives only in the OS store, which Node never read: every
+// transcription socket and LLM call failed until the user turned their
+// antivirus off. See electron/utils/systemCertificates.ts. (After dotenv so
+// NATIVELY_SYSTEM_CA=0 in a dev .env is honored.)
+trustSystemCertificates();
 
 const realEnvValue = (value?: string): string | undefined => {
   const trimmed = value?.trim();
