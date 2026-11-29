@@ -147,6 +147,8 @@ export class IntelligenceEngine extends EventEmitter {
     private lastInterviewerFinal: { text: string; timestamp: number } | null = null;
     private userUtteranceOpen = false;
     private userSpeechTimeBeforeUtterance = 0;
+    // Newest text of the open mic utterance, re-checked as echo when the interviewer's turn ends.
+    private openUserUtteranceText = '';
     private overlappedUserLines: Array<{ text: string; timestamp: number }> = [];
     private readonly AUTO_ANSWER_DEDUPE_MS = 20000;
 
@@ -353,7 +355,7 @@ export class IntelligenceEngine extends EventEmitter {
         // Gap = silence between the previous fragment's end and this one's first word.
         // A fragment cut off mid-sentence keeps the chain open longer (upstream #773: 8 s).
         const chainGapMs = last?.midSentence ? Math.max(this.TURN_CHAIN_GAP_MS, MID_SENTENCE_MAX_GAP_MS) : this.TURN_CHAIN_GAP_MS;
-        if (!last || startedAt - last.endedAt > chainGapMs || this.lastUserSpeechTime > last.endedAt ||
+        if (!last || startedAt - last.endedAt > chainGapMs || this.effectiveUserSpeechTime() > last.endedAt ||
             (startsNewQuestion && this.turnChain.some(f => f.answered))) {
             this.turnChain = [];
         }
@@ -444,6 +446,22 @@ export class IntelligenceEngine extends EventEmitter {
     private closeUserUtterance(notTheUser: boolean): void {
         if (this.userUtteranceOpen && notTheUser) this.lastUserSpeechTime = this.userSpeechTimeBeforeUtterance;
         this.userUtteranceOpen = false;
+        this.openUserUtteranceText = '';
+    }
+
+    /**
+     * The user's speech time as the interviewer's turn ends. Without headphones the mic
+     * can transcribe the interviewer's words before the loopback does, so the first mic
+     * interims were not recognised as echo and counted as the user speaking; the mic final
+     * that proves it is echo often lands after the turn is already evaluated, which broke
+     * the question chain ("Can you" | "explain it in one sentence?"). Re-check the open
+     * utterance now that the interviewer's words are known.
+     */
+    private effectiveUserSpeechTime(): number {
+        if (this.userUtteranceOpen && this.openUserUtteranceText && this.isLikelyEcho(this.openUserUtteranceText)) {
+            return this.userSpeechTimeBeforeUtterance;
+        }
+        return this.lastUserSpeechTime;
     }
 
     private clearStatementTimer(): void {
@@ -455,7 +473,7 @@ export class IntelligenceEngine extends EventEmitter {
 
     private fireAutoAnswer(question: string, confidences: number[], reason: string): void {
         if (!this.isAutoReplyEnabled()) return;
-        if (Date.now() - this.lastUserSpeechTime < this.USER_SPEAKING_SUPPRESS_MS) {
+        if (Date.now() - this.effectiveUserSpeechTime() < this.USER_SPEAKING_SUPPRESS_MS) {
             console.log('[IntelligenceEngine] Turn ended while the user is speaking — not auto-answering');
             return;
         }
@@ -510,6 +528,7 @@ export class IntelligenceEngine extends EventEmitter {
                 this.userUtteranceOpen = true;
                 this.userSpeechTimeBeforeUtterance = this.lastUserSpeechTime;
             }
+            if (!segment.final) this.openUserUtteranceText = segment.text.trim();
             if (segment.final) {
                 spokenOverInterviewer = wasSpokenOverOtherParty(
                     { text: segment.text, timestamp: segment.timestamp },
@@ -1373,6 +1392,7 @@ export class IntelligenceEngine extends EventEmitter {
         this.lastInterviewerFinal = null;
         this.userUtteranceOpen = false;
         this.userSpeechTimeBeforeUtterance = 0;
+        this.openUserUtteranceText = '';
         this.overlappedUserLines = [];
         this.clearStatementTimer();
         this.lastUserSpeechTime = 0;
