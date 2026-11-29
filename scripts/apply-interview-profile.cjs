@@ -2,8 +2,8 @@
  * Apply (or restore) an interview "context pack" to the local Natively app state.
  *
  * A pack is a folder with a profile.json manifest (see data/<pack>/profile.json):
- * a dedicated Mode (custom instructions + reference files — .md/.txt, or a CV / JD
- * as .pdf/.docx), custom notes, STT / answer languages, auto-answer settings and
+ * a dedicated Mode (custom instructions + reference files — .md/.txt, a CV / JD
+ * as .pdf/.docx, slides as .pptx), custom notes, STT / answer languages, auto-answer settings and
  * STT keyterms, saved as an interview preset. Before changing the active setup the
  * script writes a backup that --restore can put back.
  *
@@ -105,6 +105,8 @@ app.whenReady().then(async () => {
             } else if (ext === '.docx') {
                 const mammoth = require(path.join(repoRoot, 'node_modules', 'mammoth'));
                 text = (await mammoth.extractRawText({ path: file })).value;
+            } else if (ext === '.pptx') {
+                text = await load('utils/pptxText.js').extractPptxText(fs.readFileSync(file));
             } else {
                 text = fs.readFileSync(file, 'utf8');
             }

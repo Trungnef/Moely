@@ -17,7 +17,7 @@ import { clampOverlayOpacity, OVERLAY_OPACITY_DEFAULT, getDefaultOverlayOpacity 
 import { getMeetingInterfaceTheme, type MeetingInterfaceTheme } from './lib/meetingInterfaceTheme'
 import { analytics } from "./lib/analytics/analytics.service"
 import { ErrorBoundary } from "./components/ErrorBoundary"
-import ModesSettings from "./components/settings/ModesSettings"
+import FeaturesHub from "./components/settings/FeaturesHub"
 import { ProfileIntelligenceSettings } from "./components/ProfileIntelligenceSettings"
 
 const queryClient = new QueryClient()
@@ -417,9 +417,9 @@ const App: React.FC = () => {
                           transformOrigin: 'center',
                           boxShadow: '0 30px 80px -20px rgba(0,0,0,0.65), 0 16px 40px -12px rgba(0,0,0,0.55), 0 0 0 1px rgba(255,255,255,0.06)',
                         }}
-                        className="w-[820px] h-[600px] max-w-[95vw] max-h-[90vh] rounded-2xl overflow-hidden border border-white/10 bg-[#141414]"
+                        className="w-[940px] h-[620px] max-w-[95vw] max-h-[90vh] rounded-2xl overflow-hidden border border-white/10 bg-[#141414]"
                       >
-                        <ModesSettings onClose={() => setIsModesOpen(false)} isPremium={true} isLoaded={true} isTrialActive={false} onOpenNativelyAPI={() => openSettingsExclusive('natively-api')} onOpenProfile={() => openProfileExclusive()} />
+                        <FeaturesHub onClose={() => setIsModesOpen(false)} onOpenNativelyAPI={() => openSettingsExclusive('natively-api')} onOpenProfile={() => openProfileExclusive()} />
                       </motion.div>
                     </motion.div>
                   )}

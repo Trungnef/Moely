@@ -42,9 +42,11 @@ type ModesSettingsProps = {
   isTrialActive?: boolean;
   onOpenNativelyAPI?: () => void;
   onOpenProfile?: () => void;
+  /** Inside the Features panel, which has its own title bar and close button. */
+  embedded?: boolean;
 };
 
-export default function ModesSettings({ onClose, onOpenProfile }: ModesSettingsProps) {
+export default function ModesSettings({ onClose, onOpenProfile, embedded }: ModesSettingsProps) {
   const [modes, setModes] = useState<ModeRow[]>([]);
   const [profiles, setProfiles] = useState<ProfileRow[]>([]);
   const [notice, setNotice] = useState('');
@@ -210,7 +212,7 @@ export default function ModesSettings({ onClose, onOpenProfile }: ModesSettingsP
 
   return (
     <div className="h-full w-full bg-bg-main text-text-primary flex flex-col">
-      <div className="h-16 shrink-0 border-b border-border-subtle px-5 flex items-center justify-between bg-bg-surface/70">
+      {!embedded && <div className="h-16 shrink-0 border-b border-border-subtle px-5 flex items-center justify-between bg-bg-surface/70">
         <div>
           <h2 className="text-[15px] font-semibold tracking-tight">Modes</h2>
           <p className="text-[11px] text-text-tertiary mt-0.5">How the AI answers: instructions and reference files. Interview profiles pick a mode for you.</p>
@@ -218,10 +220,10 @@ export default function ModesSettings({ onClose, onOpenProfile }: ModesSettingsP
         <button onClick={onClose} className="w-8 h-8 rounded-lg flex items-center justify-center text-text-tertiary hover:text-text-primary hover:bg-bg-input" aria-label="Close">
           <X size={16} />
         </button>
-      </div>
+      </div>}
 
       <div className="flex min-h-0 flex-1">
-        <aside className="w-64 border-r border-border-subtle bg-bg-sidebar p-3 flex flex-col gap-2">
+        <aside className={`${embedded ? 'w-52' : 'w-64'} shrink-0 border-r border-border-subtle bg-bg-sidebar p-3 flex flex-col gap-2`}>
           <button onClick={createMode} disabled={saving} className="h-9 rounded-lg bg-accent-primary text-white text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-60">
             <Plus size={14} /> New Mode
           </button>

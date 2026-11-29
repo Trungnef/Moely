@@ -432,7 +432,7 @@ export function InterviewProfilesPanel({ tab, onTabChange, onApplied }: {
                         />
                     </Section>
 
-                    <Section icon={FileText} title="Documents" hint="Facts the answers may use: CV, research plan, verified facts, expected questions. PDF, Word, TXT or Markdown. Saved as soon as you add or remove one.">
+                    <Section icon={FileText} title="Documents" hint="This scholarship's own material, separate from your job CV: academic CV, research plan, presentation slides (speaker notes are read too), verified facts, expected questions. PDF, Word, PowerPoint, TXT or Markdown. Saved as soon as you add or remove one.">
                         <div className="space-y-1.5">
                             {files.length === 0 && (
                                 <p className="text-[12px] text-text-tertiary px-1">No documents yet.</p>

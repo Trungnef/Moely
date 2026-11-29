@@ -3626,7 +3626,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       const result: any = await dialog.showOpenDialog({
         properties: ['openFile'],
         filters: [
-          { name: 'Text & Documents', extensions: ['txt', 'md', 'pdf', 'docx', 'doc'] },
+          { name: 'Documents & slides', extensions: ['txt', 'md', 'pdf', 'docx', 'doc', 'pptx'] },
           { name: 'All Files', extensions: ['*'] },
         ],
       });
@@ -3648,6 +3648,10 @@ export function initializeIpcHandlers(appState: AppState): void {
         const mammoth = require('mammoth');
         const result2 = await mammoth.extractRawText({ path: filePath });
         content = result2.value;
+      } else if (ext === '.pptx') {
+        // Slides plus speaker notes (an interview deck's notes are often the script).
+        const { extractPptxText } = require('./utils/pptxText');
+        content = await extractPptxText(fs.readFileSync(filePath));
       } else {
         content = fs.readFileSync(filePath, 'utf8');
       }
