@@ -65,9 +65,21 @@ export class SettingsManager {
         return this.settings[key];
     }
 
-    public set<K extends keyof AppSettings>(key: K, value: AppSettings[K]): void {
-        this.settings[key] = value;
-        this.saveSettings();
+    public set<K extends keyof AppSettings>(
+        key: K,
+        value: AppSettings[K],
+        options: { requirePersistence?: boolean } = {},
+    ): void {
+        const settings = { ...this.settings, [key]: value };
+        try {
+            const tmpPath = this.settingsPath + '.tmp';
+            fs.writeFileSync(tmpPath, JSON.stringify(settings, null, 2));
+            fs.renameSync(tmpPath, this.settingsPath);
+        } catch (error) {
+            console.error('[SettingsManager] Failed to save settings:', error);
+            if (options.requirePersistence) throw error;
+        }
+        this.settings = settings;
     }
 
     private loadSettings(): void {
@@ -92,16 +104,6 @@ export class SettingsManager {
         } catch (e) {
             console.error('[SettingsManager] Failed to read settings file:', e);
             this.settings = {};
-        }
-    }
-
-    private saveSettings(): void {
-        try {
-            const tmpPath = this.settingsPath + '.tmp';
-            fs.writeFileSync(tmpPath, JSON.stringify(this.settings, null, 2));
-            fs.renameSync(tmpPath, this.settingsPath);
-        } catch (e) {
-            console.error('[SettingsManager] Failed to save settings:', e);
         }
     }
 }

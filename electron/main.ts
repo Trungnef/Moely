@@ -334,7 +334,7 @@ export class AppState {
   constructor() {
     // 1. Load boot-critical settings first (used by WindowHelpers)
     const settingsManager = SettingsManager.getInstance();
-    this.isUndetectable = settingsManager.get('isUndetectable') ?? false;
+    this.isUndetectable = settingsManager.get('isUndetectable') === true;
     this.disguiseMode = settingsManager.get('disguiseMode') ?? 'none';
     this._verboseLogging = settingsManager.get('verboseLogging') ?? false;
     setVerboseLoggingFlag(this._verboseLogging);
@@ -350,10 +350,7 @@ export class AppState {
     this.screenshotHelper = new ScreenshotHelper(this.view)
     this.processingHelper = new ProcessingHelper(this)
 
-    this.windowHelper.setContentProtection(this.isUndetectable);
-    this.settingsWindowHelper.setContentProtection(this.isUndetectable);
-    this.modelSelectorWindowHelper.setContentProtection(this.isUndetectable);
-    this.cropperWindowHelper.setContentProtection(this.isUndetectable);
+    this.applyWindowContentProtection(this.isUndetectable);
 
     if (process.platform === 'win32' || process.platform === 'darwin') {
       this.cropperWindowHelper.preload();
@@ -3770,6 +3767,13 @@ export class AppState {
     return this.hasDebugged
   }
 
+  private applyWindowContentProtection(enabled: boolean): void {
+    this.windowHelper.setContentProtection(enabled);
+    this.settingsWindowHelper.setContentProtection(enabled);
+    this.modelSelectorWindowHelper.setContentProtection(enabled);
+    this.cropperWindowHelper.setContentProtection(enabled);
+  }
+
   public setUndetectable(state: boolean): void {
     // Guard: skip if state hasn't actually changed to prevent
     // duplicate dock hide/show cycles from renderer feedback loops
@@ -3777,14 +3781,18 @@ export class AppState {
 
     console.log(`[Stealth] setUndetectable(${state}) called`);
 
-    this.isUndetectable = state
-    this.windowHelper.setContentProtection(state)
-    this.settingsWindowHelper.setContentProtection(state)
-    this.modelSelectorWindowHelper.setContentProtection(state)
-    this.cropperWindowHelper.setContentProtection(state)
-
-    // Persist state via SettingsManager
-    SettingsManager.getInstance().set('isUndetectable', state);
+    try {
+      this.applyWindowContentProtection(state);
+      SettingsManager.getInstance().set('isUndetectable', state, { requirePersistence: true });
+    } catch (error) {
+      try {
+        this.applyWindowContentProtection(this.isUndetectable);
+      } catch (restoreError) {
+        console.error('[Stealth] Could not restore window content protection:', restoreError);
+      }
+      throw error;
+    }
+    this.isUndetectable = state;
 
     // Cancel all pending disguise timers to prevent their app.setName() calls
     // from re-registering the dock icon after we hide it
@@ -4091,7 +4099,12 @@ export class AppState {
     for (const win of windows) {
       if (win && !win.isDestroyed() && !sent.has(win.id)) {
         sent.add(win.id);
-        win.webContents.send(channel, ...args);
+        try {
+          const contents = win.webContents;
+          if (!contents.isDestroyed()) contents.send(channel, ...args);
+        } catch (error) {
+          console.warn(`[IPC] Could not send ${channel} to window ${win.id}:`, error);
+        }
       }
     }
   }
@@ -4140,7 +4153,7 @@ async function initializeApp() {
   // constructed yet, so we cannot call appState.getUndetectable().
   if (process.platform === 'darwin') {
     // SettingsManager is already statically imported — no require() needed.
-    const isUndetectableOnStartup = SettingsManager.getInstance().get('isUndetectable') ?? false;
+    const isUndetectableOnStartup = SettingsManager.getInstance().get('isUndetectable') === true;
     if (isUndetectableOnStartup) {
       app.dock.hide();
     }

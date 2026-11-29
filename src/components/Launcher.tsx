@@ -13,6 +13,7 @@ import { FeatureSpotlight } from './FeatureSpotlight';
 import { analytics } from '../lib/analytics/analytics.service'; // Added analytics import
 import { useShortcuts } from '../hooks/useShortcuts';
 import { useResolvedTheme } from '../hooks/useResolvedTheme';
+import { UNDETECTABLE_DESCRIPTION, useUndetectable } from '../hooks/useUndetectable';
 import { isMac } from '../utils/platformUtils';
 import WindowControls from './WindowControls';
 
@@ -80,7 +81,7 @@ const formatTime = (dateStr: string) => {
 
 const Launcher: React.FC<LauncherProps> = ({ onStartMeeting, onOpenSettings, onOpenProfile, onOpenModes, onPageChange, ollamaPullStatus = 'idle', ollamaPullPercent = 0, ollamaPullMessage = '' }) => {
     const [meetings, setMeetings] = useState<Meeting[]>([]);
-    const [isDetectable, setIsDetectable] = useState(false);
+    const { isUndetectable, canToggle, isBusy, error: undetectableError, toggleUndetectable } = useUndetectable();
     const [isMeetingActive, setIsMeetingActive] = useState(false);
     const [selectedMeeting, setSelectedMeeting] = useState<Meeting | null>(null);
     const [upcomingEvents, setUpcomingEvents] = useState<any[]>([]);
@@ -161,21 +162,6 @@ const Launcher: React.FC<LauncherProps> = ({ onStartMeeting, onOpenSettings, onO
             }, 18000);
         }
 
-        // Sync initial undetectable state
-        if (window.electronAPI?.getUndetectable) {
-            window.electronAPI.getUndetectable().then((undetectable) => {
-                if (mounted) setIsDetectable(!undetectable);
-            });
-        }
-
-        // Listen for undetectable changes
-        let removeUndetectableListener: (() => void) | undefined;
-        if (window.electronAPI?.onUndetectableChanged) {
-            removeUndetectableListener = window.electronAPI.onUndetectableChanged((undetectable) => {
-                setIsDetectable(!undetectable);
-            });
-        }
-
         fetchMeetings();
         fetchEvents();
 
@@ -206,7 +192,6 @@ const Launcher: React.FC<LauncherProps> = ({ onStartMeeting, onOpenSettings, onO
         return () => {
             mounted = false;
             if (removeMeetingsListener) removeMeetingsListener();
-            if (removeUndetectableListener) removeUndetectableListener();
             if (removeMeetingStateListener) removeMeetingStateListener();
             clearInterval(interval);
         };
@@ -252,11 +237,9 @@ const Launcher: React.FC<LauncherProps> = ({ onStartMeeting, onOpenSettings, onO
         return <div className="text-white p-10">Error: Electron API not initialized. Check preload script.</div>;
     }
 
-    const toggleDetectable = () => {
-        const newState = !isDetectable;
-        setIsDetectable(newState);
-        window.electronAPI?.setUndetectable(!newState); // Note: setUndetectable takes the *undetectable* state, which is inverse of *detectable*
-        analytics.trackModeSelected(newState ? 'launcher' : 'undetectable'); // If visible (detectable), mode is normal/launcher. If not detectable, mode is undetectable.
+    const handleToggleUndetectable = async () => {
+        const enabled = await toggleUndetectable();
+        if (enabled !== undefined) analytics.trackModeSelected(enabled ? 'undetectable' : 'launcher');
     };
 
     // Group meetings
@@ -639,7 +622,7 @@ const Launcher: React.FC<LauncherProps> = ({ onStartMeeting, onOpenSettings, onO
             </header>
 
             <div className="relative flex-1 flex flex-col overflow-hidden">
-                {!isDetectable && (
+                {isUndetectable && (
                     <div className={`absolute inset-1 border-2 border-dashed rounded-2xl pointer-events-none z-[100] ${isLight ? 'border-black/15' : 'border-white/20'}`} />
                 )}
                 <AnimatePresence mode="wait">
@@ -689,9 +672,18 @@ const Launcher: React.FC<LauncherProps> = ({ onStartMeeting, onOpenSettings, onO
                                                 <RefreshCw size={18} />
                                             </button>
 
-                                            {/* Detectable Toggle Pill */}
-                                            <div className={`flex items-center gap-3 border rounded-full px-3 py-1.5 min-w-[140px] transition-colors ${isLight ? 'bg-bg-elevated border-border-muted shadow-sm' : 'bg-[#101011] border-border-muted'}`}>
-                                                {isDetectable ? (
+                                            <button
+                                                type="button"
+                                                role="switch"
+                                                aria-label="Undetectable mode"
+                                                aria-checked={isUndetectable === true}
+                                                aria-busy={isBusy}
+                                                disabled={!canToggle}
+                                                onClick={handleToggleUndetectable}
+                                                title={UNDETECTABLE_DESCRIPTION}
+                                                className={`flex shrink-0 items-center gap-3 border rounded-full px-3 py-1.5 min-w-[140px] transition-colors cursor-pointer disabled:cursor-default disabled:opacity-60 focus-visible:ring-2 focus-visible:ring-accent-primary ${isLight ? 'bg-bg-elevated border-border-muted shadow-sm' : 'bg-[#101011] border-border-muted'}`}
+                                            >
+                                                {!isUndetectable ? (
                                                     <Ghost
                                                         size={14}
                                                         strokeWidth={2}
@@ -715,15 +707,15 @@ const Launcher: React.FC<LauncherProps> = ({ onStartMeeting, onOpenSettings, onO
                                                     </svg>
                                                 )}
                                                 <span className="text-xs font-medium flex-1 transition-colors text-text-secondary">
-                                                    {isDetectable ? "Detectable" : "Undetectable"}
+                                                    Undetectable
                                                 </span>
-                                                <div
-                                                    className={`w-8 h-4 rounded-full relative transition-colors cursor-pointer ${!isDetectable ? 'bg-accent-primary' : 'bg-bg-toggle-switch'}`}
-                                                    onClick={toggleDetectable}
+                                                <span
+                                                    aria-hidden="true"
+                                                    className={`w-8 h-4 rounded-full relative transition-colors ${isUndetectable ? 'bg-accent-primary' : 'bg-bg-toggle-switch'}`}
                                                 >
-                                                    <div className={`absolute top-0.5 w-3 h-3 rounded-full bg-white shadow-sm transition-all ${!isDetectable ? 'left-[18px]' : 'left-0.5'}`} />
-                                                </div>
-                                            </div>
+                                                    <span className={`absolute top-0.5 w-3 h-3 rounded-full bg-white shadow-sm transition-all ${isUndetectable ? 'left-[18px]' : 'left-0.5'}`} />
+                                                </span>
+                                            </button>
                                         </div>
 
                                         {/* Center: Ollama Pull Status Pill (flex-1 to center evenly) */}
@@ -841,6 +833,7 @@ const Launcher: React.FC<LauncherProps> = ({ onStartMeeting, onOpenSettings, onO
                                             </div>
                                         </motion.button>
                                     </div>
+                                    {undetectableError && <p role="alert" className="text-xs text-red-500">{undetectableError}</p>}
 
                                     {/* 2. Hero Section Cards */}
                                     <div className="grid grid-cols-1 md:grid-cols-3 gap-3 h-[198px]">

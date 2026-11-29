@@ -690,9 +690,17 @@ export function initializeIpcHandlers(appState: AppState): void {
 
 
 
-  safeHandle("set-undetectable", async (_, state: boolean) => {
-    appState.setUndetectable(state)
-    return { success: true }
+  safeHandle("set-undetectable", async (_, state: unknown) => {
+    if (typeof state !== 'boolean') {
+      return { success: false, error: 'Undetectable mode requires a boolean setting.' }
+    }
+    try {
+      appState.setUndetectable(state)
+      return { success: true }
+    } catch (error) {
+      console.error('[IPC] Could not update Undetectable mode:', error)
+      return { success: false, error: 'Could not update Undetectable mode. Try again.' }
+    }
   })
 
   safeHandle("set-disguise", async (_, mode: 'terminal' | 'settings' | 'activity' | 'none') => {

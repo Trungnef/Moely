@@ -20,6 +20,7 @@ import { NativelyLogoMark } from './NativelyLogoMark';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useShortcuts } from '../hooks/useShortcuts';
 import { useResolvedTheme } from '../hooks/useResolvedTheme';
+import { UNDETECTABLE_DESCRIPTION, useUndetectable } from '../hooks/useUndetectable';
 import {
     clampOverlayOpacity,
     getOverlayAppearance,
@@ -374,7 +375,8 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
     }, [isOpen, initialTab]);
     
     const { shortcuts, updateShortcut, resetShortcuts } = useShortcuts();
-    const [isUndetectable, setIsUndetectable] = useState(false);
+    const { isUndetectable, canToggle, isBusy, error: undetectableError, toggleUndetectable } = useUndetectable();
+    const isDisguiseLocked = isUndetectable === true || !canToggle;
     const [isMousePassthrough, setIsMousePassthrough] = useState(false);
     const [disguiseMode, setDisguiseMode] = useState<'terminal' | 'settings' | 'activity' | 'none'>('none');
     const [openOnLogin, setOpenOnLogin] = useState(false);
@@ -399,8 +401,6 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
         if (isOpen) {
             
             
-            // Fetch true initial state from main process
-            window.electronAPI?.getUndetectable?.().then(setIsUndetectable).catch(() => { });
             window.electronAPI?.getOverlayMousePassthrough?.().then(setIsMousePassthrough).catch(() => { });
             window.electronAPI?.getDisguise?.().then(setDisguiseMode).catch(() => { });
             window.electronAPI?.getVerboseLogging?.().then(setVerboseLogging).catch(() => { });
@@ -416,15 +416,6 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
     }, [showVerboseToast]);
 
     
-
-    useEffect(() => {
-        if (window.electronAPI?.onUndetectableChanged) {
-            const unsubscribe = window.electronAPI.onUndetectableChanged((newState: boolean) => {
-                setIsUndetectable(newState);
-            });
-            return () => unsubscribe();
-        }
-    }, []);
 
     useEffect(() => {
         if (window.electronAPI?.onDisguiseChanged) {
@@ -1225,10 +1216,6 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
 
     useEffect(() => {
         if (isOpen) {
-            // Load detectable status
-            if (window.electronAPI?.getUndetectable) {
-                window.electronAPI.getUndetectable().then(setIsUndetectable);
-            }
             if (window.electronAPI?.getOpenAtLogin) {
                 window.electronAPI.getOpenAtLogin().then(setOpenOnLogin);
             }
@@ -1660,7 +1647,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
                                 <div className="space-y-6 animated fadeIn">
                                     <div className="space-y-3.5">
                                         {/* UndetectableToggle */}
-                                        <div className={`${isLight ? 'bg-bg-card' : 'bg-bg-item-surface'} rounded-xl p-5 border border-border-subtle flex items-center justify-between transition-all ${isUndetectable ? 'shadow-lg shadow-blue-500/10' : ''}`}>
+                                        <div className={`${isLight ? 'bg-bg-card' : 'bg-bg-item-surface'} rounded-xl p-5 border border-border-subtle flex items-center justify-between gap-4 transition-all ${isUndetectable ? 'shadow-lg shadow-blue-500/10' : ''}`}>
                                             <div className="flex flex-col gap-1">
                                                 <div className="flex items-center gap-2">
                                                     {isUndetectable ? (
@@ -1682,24 +1669,27 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
                                                     ) : (
                                                         <Ghost size={18} className="text-text-primary" />
                                                     )}
-                                                    <h3 className="text-lg font-bold text-text-primary">{isUndetectable ? 'Undetectable' : 'Detectable'}</h3>
+                                                    <h3 className="text-lg font-bold text-text-primary">Undetectable</h3>
                                                 </div>
-                                                <p className="text-xs text-text-secondary">
-                                                    Natively is currently {isUndetectable ? 'undetectable' : 'detectable'} by screen-sharing. <button className="text-blue-400 hover:underline">Supported apps here</button>
-                                                </p>
+                                                <p id="undetectable-description" className="text-xs text-text-secondary">{UNDETECTABLE_DESCRIPTION}</p>
+                                                {undetectableError && <p role="alert" className="text-xs text-red-500">{undetectableError}</p>}
                                             </div>
-                                            <div
-                                                onClick={() => {
-                                                    const newState = !isUndetectable;
-                                                    setIsUndetectable(newState);
-                                                    window.electronAPI?.setUndetectable(newState);
-                                                    // Analytics: Undetectable Mode Toggle
-                                                    analytics.trackModeSelected(newState ? 'undetectable' : 'overlay');
+                                            <button
+                                                type="button"
+                                                role="switch"
+                                                aria-label="Undetectable mode"
+                                                aria-checked={isUndetectable === true}
+                                                aria-describedby="undetectable-description"
+                                                aria-busy={isBusy}
+                                                disabled={!canToggle}
+                                                onClick={async () => {
+                                                    const enabled = await toggleUndetectable();
+                                                    if (enabled !== undefined) analytics.trackModeSelected(enabled ? 'undetectable' : 'overlay');
                                                 }}
-                                                className={`w-11 h-6 rounded-full relative transition-colors ${isUndetectable ? 'bg-accent-primary' : 'bg-bg-toggle-switch border border-border-muted'}`}
+                                                className={`w-11 h-6 shrink-0 rounded-full relative transition-colors cursor-pointer disabled:cursor-default disabled:opacity-60 focus-visible:ring-2 focus-visible:ring-accent-primary ${isUndetectable ? 'bg-accent-primary' : 'bg-bg-toggle-switch border border-border-muted'}`}
                                             >
-                                                <div className={`absolute top-1 left-1 w-4 h-4 rounded-full bg-white transition-transform ${isUndetectable ? 'translate-x-5' : 'translate-x-0'}`} />
-                                            </div>
+                                                <span className={`absolute top-1 left-1 w-4 h-4 rounded-full bg-white transition-transform ${isUndetectable ? 'translate-x-5' : 'translate-x-0'}`} />
+                                            </button>
                                         </div>
 
                                         {/* Mouse Passthrough Toggle — Adapted from public PR #113 */}
@@ -2228,21 +2218,17 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
                                     </div>
 
                                     {/* Process Disguise */}
-                                    {/* Process Disguise */}
                                     <div className={`${isLight ? 'bg-bg-card' : 'bg-bg-item-surface'} rounded-xl p-5 border border-border-subtle`}>
                                         <div className="flex flex-col gap-1 mb-3">
                                             <div className="flex items-center gap-2">
                                                 <h3 className="text-lg font-bold text-text-primary">Process Disguise</h3>
                                             </div>
                                             <p className="text-xs text-text-secondary">
-                                                Disguise Natively as another application to prevent detection during screen sharing.
-                                                <span className="block mt-1 text-text-tertiary">
-                                                    Select a disguise to be automatically applied when Undetectable mode is on.
-                                                </span>
+                                                Changes the app name and icon Natively uses.
                                             </p>
                                         </div>
 
-                                        <div className={`grid grid-cols-2 gap-3 ${isUndetectable ? 'opacity-50 pointer-events-none' : ''}`}>
+                                        <div className={`grid grid-cols-2 gap-3 ${isDisguiseLocked ? 'opacity-50 pointer-events-none' : ''}`}>
                                             {isUndetectable && (
                                                 <p className="col-span-2 text-xs text-yellow-500/80 -mt-1 mb-1">
                                                     ⚠️ Disable Undetectable mode first to change disguise.
@@ -2256,9 +2242,9 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
                                             ].map((option) => (
                                                 <button
                                                     key={option.id}
-                                                    disabled={isUndetectable}
+                                                    disabled={isDisguiseLocked}
                                                     onClick={() => {
-                                                        if (isUndetectable) return;
+                                                        if (isDisguiseLocked) return;
                                                         // @ts-ignore
                                                         setDisguiseMode(option.id);
                                                         // @ts-ignore
@@ -2269,7 +2255,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
                                                     className={`p-3 rounded-lg border text-left flex items-center gap-3 transition-all ${disguiseMode === option.id
                                                         ? 'bg-accent-primary border-accent-primary text-white shadow-lg shadow-blue-500/20'
                                                         : 'bg-bg-input border-border-subtle text-text-secondary hover:text-text-primary hover:bg-bg-subtle-hover'
-                                                        } ${isUndetectable ? 'cursor-not-allowed' : ''}`}
+                                                        } ${isDisguiseLocked ? 'cursor-not-allowed' : ''}`}
                                                 >
                                                     <div className={`w-8 h-8 rounded-md flex items-center justify-center shrink-0 ${disguiseMode === option.id ? 'bg-white/20 text-white' : 'bg-bg-item-surface text-text-secondary'
                                                         }`}>

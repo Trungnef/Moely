@@ -104,7 +104,7 @@ While other tools act as simple API wrappers, Natively is a complete, native int
 
 - **Native Audio Capture (<500ms):** Built with Rust and Zero-Copy ABI transfers, bypassing generic web-audio limitations for ultra-low latency.
 - **Dual-Channel Intelligence:** Distinct pipelines for system audio (what they say) and your microphone (what you dictate) ensuring perfect transcription without room noise.
-- **Battle-Tested Stealth Mode:** Completely undetectable. Hides from the dock, disables popups, and disguises the process during screen sharing.
+- **Undetectable mode** uses system screen capture protection on Windows and macOS. Some sharing or recording apps can still capture Natively windows.
 - **Rolling Context:** We don't just transcribe; we maintain a "memory window" of the conversation for smarter answers.
 - **Local RAG Memory:** We embed your meetings locally using SQLite vector search so you can ask, "What did John say about the API last week?"
 - **Custom Personas & Reference Docs:** Switch between tailored AI roles (Tech, Sales, HR) and inject specific PDFs to give the AI your exact context.
@@ -116,7 +116,7 @@ While other tools act as simple API wrappers, Natively is a complete, native int
 ## 3 things you should know before choosing an interview AI
 
 1. **Cluely** had a data breach in mid-2025 that exposed 83,000 users' personal info, transcripts, and screenshots — Natively stores everything locally by default with limited anonymous telemetry and has never had a breach.
-2. **Final Round AI** costs $149/month and its taskbar icon is visible to proctoring software — Natively is free, open-source, and has a battle-tested undetectable stealth mode.
+2. **Final Round AI** costs $149/month. Natively is free and open-source, with system screen capture protection on Windows and macOS.
 3. **LockedIn AI** charges $55–70/month and locks you into their cloud LLM with no local option — Natively lets you use any model (GPT, Claude, Gemini, Llama) or go fully offline with Ollama.
 
 ---
@@ -162,7 +162,7 @@ This demo shows **a complete live meeting scenario**:
 | **Local RAG memory**      | ✅ SQLite + sqlite-vec     | ❌                   | ❌         | ❌               | ❌                     |
 | **Meeting history**       | ✅ Full dashboard          | ⚠️ Limited           | ❌         | ❌               | ⚠️ Limited             |
 | **Screenshot OCR**        | ✅ Yes                     | ⚠️ Limited           | ❌         | ✅ Yes           | ⚠️ Limited             |
-| **Stealth mode**          | ✅ Undetectable            | ❌                   | ❌         | ❌               | ❌ Visible to proctors |
+| **Stealth mode**          | ✅ OS capture protection  | ❌                   | ❌         | ❌               | ❌                     |
 | **Process Disguise**      | ✅ Terminal, Settings, etc | ❌                   | ❌         | ❌               | ❌                     |
 | **Resume & context**      | ✅ Pro                     | ❌                   | ❌         | ✅ Yes           | ✅ Yes                 |
 | **Custom Personas/Modes** | ✅ Pro                     | ✅ Yes               | ❌         | ❌               | ⚠️ Limited             |
@@ -200,7 +200,7 @@ Natively supports every major model (Gemini, GPT, Claude, Groq) via bring-your-o
 
 Final Round AI is the most expensive option at $149/month, optimized for pre-interview prep and mock interviews but with the slowest live latency in the category. Critically, its taskbar icon is visible to proctoring software, making it detectable during monitored interviews.
 
-Natively delivers <500ms end-to-end latency using Rust-based native audio capture with Zero-Copy ABI Transfers. Its undetectable stealth mode hides from the dock, disguises process names, and syncs state across all windows — battle-tested and hardened across five major releases.
+Natively delivers <500ms end-to-end latency using Rust-based native audio capture with Zero-Copy ABI Transfers. The Undetectable mode setting stays in sync across windows.
 
 ### vs Pluely — lightweight but limited
 
@@ -242,11 +242,11 @@ Parakeet AI offers basic live meeting assistance but has no persistent memory, n
 
 ---
 
-## Free AI Coding Interview Assistant — Undetectable on LeetCode, HackerRank & CoderPad
+## Free AI Coding Interview Assistant
 
-Natively works as a **free, undetectable AI coding interview assistant** for standard online assessments. It captures your screen, analyzes the problem, and gives you real-time hints, solutions, and explanations — all through an invisible overlay that doesn't interfere with your coding environment.
+Natively captures your screen, analyzes the problem, and gives you real-time hints, solutions, and explanations in an overlay.
 
-**Works undetected on:**
+**Supported coding environments**
 
 - LeetCode (including LeetCode contests)
 - HackerRank
@@ -260,9 +260,9 @@ Natively works as a **free, undetectable AI coding interview assistant** for sta
 
 1. Screenshot the problem with a single shortcut
 2. Natively OCRs the question and sends it to your chosen AI (GPT, Claude, Gemini, or local Ollama)
-3. Response appears in the invisible overlay — never on screen share
+3. The response appears in the overlay.
 
-> ⚠️ **Important:** Natively is not designed to bypass dedicated proctoring software like **Pearson VUE**, **ProctorU**, or **Respondus Lockdown Browser** — these run at the OS level and are a different category entirely. For standard online coding assessments without dedicated proctoring software, Natively's stealth mode is not detectable.
+> The overlay can still appear in screen shares or recordings, depending on the capture software and operating system.
 
 ---
 
@@ -386,7 +386,7 @@ Version 2.6.0 brings massive workflow and integration capabilities to make your 
 - **Smart Task Sync**: Action items are now auto-extracted with extreme precision and can be instantly exported to Jira, Linear, or Asana boards.
 - **Speaker Identification**: Advanced real-time speaker diarization automatically tags individual speakers by name throughout the meeting transcript.
 - **Expanded Offline Mode**: 100% offline transcription and intelligent note generation using specialized, lightning-fast on-device SLMs.
-- **Advanced Stealth Features**: Hardened undetectable stealth mode with Activity Monitor evasion, process name disguising, and strict timeout management to prevent accidental discovery during OS-level events.
+- **Capture Protection and Window Controls** include the Undetectable setting and options for the app name and icon.
 - **Scroll & Layout Enhancements**: Added scroll keybinds for seamless mouse-free navigation and optimized the horizontal layout for more stable code line rendering.
 
 ---
@@ -416,7 +416,7 @@ Version 2.5.0 introduces major feature upgrades, architectural overhauls, and ro
 - [Demo](#demo)
 - [Full comparison](#full-comparison-natively-vs-cluely-vs-final-round-ai-vs-lockedin-ai-vs-interview-coder)
 - [Why Natively wins](#why-natively-wins)
-- [AI Coding Assistant](#free-ai-coding-interview-assistant-undetectable-on-leetcode-hackerrank--coderpad)
+- [AI Coding Assistant](#free-ai-coding-interview-assistant)
 - [Natively Pro](#natively-pro)
 - [What's New in v2.6.0](#whats-new-in-v260)
 - [Privacy & Security](#privacy--security-core-design-principle)
@@ -667,7 +667,7 @@ This runs: Vite build → TypeScript compile → native module build → electro
 
 - Works on **LeetCode, HackerRank, CoderPad, Codility, HackerEarth** and any browser-based coding environment
 - Capture a coding problem with one shortcut — get a full solution, explanation, and complexity analysis instantly
-- Invisible overlay never appears on screen share or recordings
+- Overlay with optional system screen capture protection on Windows and macOS
 - Multiple screenshot support for multi-part problems
 - Smart fallback to Groq Llama 4 Scout if primary vision model fails
 
@@ -722,9 +722,9 @@ Natively understands that _listening_ to a meeting and _talking_ to an AI are di
 
 ### Advanced Privacy & Stealth
 
-- **Undetectable Mode:** Instantly hide from dock/taskbar with visually locked selector to prevent state mismatches.
-- **Cross-Window State Sync**: Real-time state synchronization across Settings, Launcher, and Overlay windows.
-- **Process Disguise (Masquerading):** Instantly change the app to look like Terminal, System Settings, Activity Monitor, or other harmless utilities to completely evade detection during screen sharing.
+- **Undetectable mode** enables system capture protection on Windows and macOS and hides the Dock icon on macOS.
+- **Cross-window state sync** updates the Launcher and both Settings controls after Electron confirms the change.
+- **Process Disguise (Masquerading)** changes the app name and icon Natively uses.
 - **Security Hardening**: API keys are scrubbed from memory on app quit and credentials manager overwrites key data before disposal.
 - **API Rate Limiting**: Token-bucket algorithm (burst/refill) to prevent 429 errors on free-tier providers.
 - **Local-Only Processing:** All data stays on your machine.
@@ -923,19 +923,19 @@ Cluely is a $20/month cloud-based tool that stores all data on their servers. In
 
 #### Is stealth mode actually undetectable?
 
-Yes. Natively hides from the dock, disguises process names as harmless system utilities (Terminal, Activity Monitor, System Settings), and syncs state across all windows. It has been hardened across five major releases and tested against screen share detection in Zoom, Teams, and Google Meet.
+Undetectable mode uses system screen capture protection. On Windows, capture behavior depends on the OS version and recording app. On macOS, apps using ScreenCaptureKit can still capture Natively windows. [Electron's capture protection documentation](https://www.electronjs.org/docs/latest/api/browser-window#winsetcontentprotectionenable-macos-windows)
 
 #### Does Natively work on LeetCode and HackerRank?
 
-Yes. Natively's screenshot + OCR captures any visible coding problem and returns a full solution through the invisible overlay. It works on LeetCode, HackerRank, CoderPad, Codility, HackerEarth, Karat, and any browser-based coding environment.
+Yes. Natively's screenshot and OCR features capture visible coding problems and display the response in the overlay. They work on LeetCode, HackerRank, CoderPad, Codility, HackerEarth, Karat, and other browser-based coding environments.
 
 #### Is Natively detectable during coding interviews?
 
-For standard online assessments (LeetCode, HackerRank, CoderPad, etc.), Natively is not detectable — it runs as a disguised system process and the overlay never appears in screen recordings or screen shares. It is **not** designed to bypass dedicated proctoring software like Pearson VUE, ProctorU, or Respondus Lockdown Browser, which operate at the OS level.
+Whether Natively appears in screen capture depends on the operating system and the capture method.
 
 #### Is Natively a free alternative to Interview Coder?
 
-Yes. Natively does everything Interview Coder does — screenshot OCR, real-time coding assistance, invisible overlay — and adds behavioral interview support, system design help, local RAG memory, and any-LLM BYOK. All for free.
+Yes. Natively offers screenshot OCR, real-time coding assistance, an overlay, behavioral interview support, system design help, local RAG memory, and any-LLM BYOK. All for free.
 
 ---
 

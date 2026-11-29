@@ -2,11 +2,12 @@ import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { MessageSquare, Link, Camera, Zap, Heart, User } from 'lucide-react';
 import { useShortcuts } from '../hooks/useShortcuts';
 import { useResolvedTheme } from '../hooks/useResolvedTheme';
+import { UNDETECTABLE_DESCRIPTION, useUndetectable } from '../hooks/useUndetectable';
 
 const SettingsPopup = () => {
     const { shortcuts } = useShortcuts();
     const isLightTheme = useResolvedTheme() === 'light';
-    const [isUndetectable, setIsUndetectable] = useState(false);
+    const { isUndetectable, canToggle, isBusy, error: undetectableError, toggleUndetectable } = useUndetectable();
     const [useGroqFastText, setUseGroqFastText] = useState(() => {
         return localStorage.getItem('natively_groq_fast_text') === 'true';
     });
@@ -57,26 +58,6 @@ const SettingsPopup = () => {
         loadProfile();
 
         return () => window.removeEventListener('focus', handleFocus);
-    }, []);
-
-    // Fetch initial undetectable state from main process (source of truth)
-    useEffect(() => {
-        if (window.electronAPI?.getUndetectable) {
-            window.electronAPI.getUndetectable().then((state: boolean) => {
-                setIsUndetectable(state);
-            });
-        }
-    }, []);
-
-    // One-way listener: receive state changes from main process, never echo back
-    useEffect(() => {
-        if (window.electronAPI?.onUndetectableChanged) {
-            const unsubscribe = window.electronAPI.onUndetectableChanged((newState: boolean) => {
-                setIsUndetectable(newState);
-                localStorage.setItem('natively_undetectable', String(newState));
-            });
-            return () => unsubscribe();
-        }
     }, []);
 
     useEffect(() => {
@@ -199,22 +180,25 @@ const SettingsPopup = () => {
                             stroke={isUndetectable ? "none" : "currentColor"}
                             eyeColor={isUndetectable ? (isLightTheme ? "white" : "black") : (isLightTheme ? "#334155" : "white")}
                         />
-                        <span className={`text-[12px] font-medium transition-colors ${isUndetectable ? (isLightTheme ? 'text-slate-950' : 'text-white') : labelInactiveClass}`}>{isUndetectable ? 'Undetectable' : 'Detectable'}</span>
+                        <span className={`text-[12px] font-medium transition-colors ${isUndetectable ? (isLightTheme ? 'text-slate-950' : 'text-white') : labelInactiveClass}`}>Undetectable</span>
                     </div>
                     <button
-                        onClick={() => {
-                            const newState = !isUndetectable;
-                            setIsUndetectable(newState);
-                            localStorage.setItem('natively_undetectable', String(newState));
-                            window.electronAPI?.setUndetectable(newState);
-                        }}
-                        className={`w-[30px] h-[18px] rounded-full p-[1.5px] transition-all duration-300 ease-spring active:scale-[0.92] ${isUndetectable
+                        type="button"
+                        role="switch"
+                        aria-label="Undetectable mode"
+                        aria-checked={isUndetectable === true}
+                        aria-busy={isBusy}
+                        disabled={!canToggle}
+                        onClick={toggleUndetectable}
+                        title={UNDETECTABLE_DESCRIPTION}
+                        className={`w-[30px] h-[18px] rounded-full p-[1.5px] transition-all duration-300 ease-spring active:scale-[0.92] cursor-pointer disabled:cursor-default disabled:opacity-60 focus-visible:ring-2 focus-visible:ring-accent-primary ${isUndetectable
                             ? (isLightTheme ? 'bg-slate-900 shadow-[0_2px_8px_rgba(15,23,42,0.18)]' : 'bg-white shadow-[0_2px_8px_rgba(255,255,255,0.2)]')
                             : defaultToggleTrackClass}`}
                     >
-                        <div className={`w-[15px] h-[15px] rounded-full transition-transform duration-300 ease-spring ${toggleKnobClass} ${isUndetectable ? 'translate-x-[12px]' : 'translate-x-0'}`} />
+                        <span className={`block w-[15px] h-[15px] rounded-full transition-transform duration-300 ease-spring ${toggleKnobClass} ${isUndetectable ? 'translate-x-[12px]' : 'translate-x-0'}`} />
                     </button>
                 </div>
+                {undetectableError && <p role="alert" className="px-3 pb-2 text-xs text-red-500">{undetectableError}</p>}
 
 
                 {/* Groq (Fast Text) Toggle — enabled with Groq key OR Natively API key */}
