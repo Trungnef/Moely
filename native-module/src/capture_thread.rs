@@ -207,6 +207,8 @@ mod tests {
 
     // spawn() over an owned handle would detach a thread that may still be
     // capturing; debug builds refuse instead.
+    // The refusal is a debug_assert, so the test only exists in debug builds.
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "call check() first")]
     fn spawn_over_an_owned_thread_is_refused() {
