@@ -8,6 +8,18 @@ import util from "util"
 import sharp from "sharp"
 import { exec as execShell } from "child_process"
 
+// Start the upload JPEGs for a fresh capture in the background, so the send
+// reuses them instead of decoding the PNG first (services/screen/preparedJpeg.ts,
+// upstream 3eef9657). Never throws; errors surface at send time.
+function prewarmUploadJpeg(screenshotPath: string): void {
+  try {
+    const { prewarmPreparedJpeg } = require('./services/screen/preparedJpeg') as typeof import('./services/screen/preparedJpeg')
+    prewarmPreparedJpeg(screenshotPath)
+  } catch (e: any) {
+    console.warn('[ScreenshotHelper] upload JPEG prewarm unavailable:', e?.message)
+  }
+}
+
 // Module-level: promisified shell exec created once per process lifetime.
 // Uses the shell-capable exec variant (not execFile) because Linux screenshot
 // commands use shell operators (||, 2>/dev/null) that require a shell interpreter.
@@ -656,6 +668,7 @@ export class ScreenshotHelper {
       }
 
       console.log(`[ScreenshotHelper] Screenshot successful: ${screenshotPath}`);
+      prewarmUploadJpeg(screenshotPath)
       return screenshotPath
     } catch (error) {
       console.error('[ScreenshotHelper] Failed to take screenshot:', error);
@@ -701,6 +714,7 @@ export class ScreenshotHelper {
       }
 
       console.log(`[ScreenshotHelper] Selective screenshot successful: ${screenshotPath}`);
+      prewarmUploadJpeg(screenshotPath);
 
       // Add to queue so it appears in getScreenshots() and respects the cap
       this.screenshotQueue.push(screenshotPath);
@@ -763,9 +777,23 @@ export class ScreenshotHelper {
     this.extraScreenshotQueue = []
   }
 
+  /**
+   * The tray / chat thumbnail for a screenshot. This used to return the
+   * full-resolution PNG as a base64 data URL: a retina or 4K capture is several
+   * MB (+33% as base64), sent over IPC before the screenshot reached the tray
+   * (and before Capture & Process could send), and kept in the overlay for
+   * pixels nobody views at more than a couple hundred CSS px.
+   *
+   * The model is never fed this string: every send path passes the file PATH,
+   * so downscaling costs no answer quality. If sharp is unavailable, falls
+   * back to the full-resolution encoding rather than losing the preview.
+   * (Ported from upstream's ScreenshotHelper.getImagePreview.)
+   */
   public async getImagePreview(filepath: string): Promise<string> {
     const maxRetries = 20
     const delay = 250 // 5s total wait time
+    const PREVIEW_MAX_LONG_EDGE_PX = 480
+    const PREVIEW_QUALITY = 70
 
     for (let i = 0; i < maxRetries; i++) {
       try {
@@ -774,7 +802,21 @@ export class ScreenshotHelper {
           const stats = await fs.promises.stat(filepath)
           if (stats.size > 0) {
             const data = await fs.promises.readFile(filepath)
-            return `data:image/png;base64,${data.toString("base64")}`
+            try {
+              const thumb = await sharp(data)
+                .resize({
+                  width: PREVIEW_MAX_LONG_EDGE_PX,
+                  height: PREVIEW_MAX_LONG_EDGE_PX,
+                  fit: 'inside',
+                  withoutEnlargement: true,
+                })
+                .jpeg({ quality: PREVIEW_QUALITY })
+                .toBuffer()
+              return `data:image/jpeg;base64,${thumb.toString("base64")}`
+            } catch (thumbErr: any) {
+              console.warn('[ScreenshotHelper] preview downscale unavailable, using full-resolution preview:', thumbErr?.message)
+              return `data:image/png;base64,${data.toString("base64")}`
+            }
           }
         }
       } catch (error) {
