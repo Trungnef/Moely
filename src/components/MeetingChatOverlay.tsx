@@ -3,6 +3,7 @@ import { useStreamBuffer } from '../hooks/useStreamBuffer';
 import { X, Copy, Check } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import nativelyIcon from './icon.png';
+import { copyText } from '../lib/copyText';
 
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -88,7 +89,7 @@ const AssistantMessage: React.FC<{ content: string; isStreaming?: boolean }> = (
 
     const handleCopy = async () => {
         try {
-            await navigator.clipboard.writeText(content);
+            await copyText(content);
             setCopied(true);
             setTimeout(() => setCopied(false), 2000);
         } catch (err) {

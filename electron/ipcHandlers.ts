@@ -1,6 +1,6 @@
 // ipcHandlers.ts
 
-import { app, ipcMain, shell, dialog, desktopCapturer, systemPreferences, BrowserWindow, screen } from "electron"
+import { app, ipcMain, shell, dialog, desktopCapturer, systemPreferences, BrowserWindow, screen, clipboard } from "electron"
 import { AppState } from "./main"
 import { GEMINI_FLASH_MODEL } from "./IntelligenceManager"
 import { DatabaseManager } from "./db/DatabaseManager"; // Import Database Manager
@@ -2491,6 +2491,20 @@ export function initializeIpcHandlers(appState: AppState): void {
   safeHandle("flush-database", async () => {
     const result = DatabaseManager.getInstance().clearAllData();
     return { success: result };
+  });
+
+  // Copy from a window that may not be focused (the overlay is shown inactive and
+  // never activated on purpose so the meeting app keeps the foreground). The
+  // page's navigator.clipboard needs a focused document; main's clipboard does
+  // not. Renderer copy buttons go through src/lib/copyText.ts.
+  safeHandle("clipboard:write-text", async (_event, text: unknown) => {
+    if (typeof text !== 'string' || !text || text.length > 2_000_000) return { success: false };
+    try {
+      clipboard.writeText(text);
+    } catch {
+      return { success: false };
+    }
+    return { success: true };
   });
 
   safeHandle("open-external", async (event, url: string) => {

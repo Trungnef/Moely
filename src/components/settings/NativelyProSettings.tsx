@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { useResolvedTheme } from '../../hooks/useResolvedTheme';
 import { NativelyLogoMark } from '../NativelyLogoMark';
+import { copyText } from '../../lib/copyText';
 
 // ─── Card wrapper ────────────────────────────────────────────
 function Card({ children, className = '' }: { children: React.ReactNode; className?: string }) {
@@ -90,7 +91,7 @@ export const NativelyProSettings: React.FC = () => {
     };
 
     const copyHardwareId = () => {
-        navigator.clipboard.writeText(hardwareId);
+        copyText(hardwareId).catch(() => {});
         setCopiedHwid(true);
         setTimeout(() => setCopiedHwid(false), 2000);
     };

@@ -56,6 +56,7 @@ import { getOverlayAppearance, OVERLAY_OPACITY_DEFAULT, getGlassOverlayAppearanc
 import type { MeetingInterfaceTheme } from '../lib/meetingInterfaceTheme';
 import GlassEffectLayer from './ui/GlassEffectLayer';
 import { getCodexCliModelDisplayName } from '../utils/modelUtils';
+import { copyText } from '../lib/copyText';
 
 interface Message {
     id: string;
@@ -1446,7 +1447,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     // (memoized below) receives this as a prop; without a stable identity its
     // memo comparator would never match and the bailout would not fire.
     const handleCopy = useCallback((text: string) => {
-        navigator.clipboard.writeText(text);
+        copyText(text).catch(err => console.error('Copy failed:', err));
         analytics.trackCopyAnswer();
         // Optional: Trigger a small toast or state change for visual feedback
     }, []);
@@ -2992,7 +2993,7 @@ Provide only the answer, nothing else.`;
             `Timestamp: ${new Date().toISOString()}`,
         ].filter(Boolean).join('\n');
         try {
-            await navigator.clipboard.writeText(report);
+            await copyText(report);
         } catch {
             const ta = document.createElement('textarea');
             ta.value = report;

@@ -42,6 +42,9 @@ export interface ElectronAPI {
 
   analyzeImageFile: (path: string) => Promise<void>
   quitApp: () => Promise<void>
+  /** Write the OS clipboard from main: navigator.clipboard needs a focused
+   *  document, which the overlay often is not (src/lib/copyText.ts). */
+  clipboardWriteText?: (text: string) => Promise<{ success: boolean }>
   toggleWindow: () => Promise<void>
   showWindow: (inactive?: boolean) => Promise<void>
   hideWindow: () => Promise<void>

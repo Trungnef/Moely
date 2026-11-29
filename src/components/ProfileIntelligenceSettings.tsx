@@ -6,6 +6,7 @@ import {
 import { useResolvedTheme } from '../hooks/useResolvedTheme';
 import { motion, AnimatePresence } from 'framer-motion';
 import { InterviewPresetsCard } from './settings/InterviewPresetsCard';
+import { copyText } from '../lib/copyText';
 
 const spring = { type: "spring" as const, stiffness: 100, damping: 20 };
 
@@ -1613,7 +1614,7 @@ export function ProfileIntelligenceSettings({ onClose }: { onClose: () => void }
                                                                             <span className="text-[11px] font-bold text-text-primary">{s.label}</span>
                                                                         </div>
                                                                         <button
-                                                                            onClick={() => navigator.clipboard?.writeText(s.content)}
+                                                                            onClick={() => { copyText(s.content).catch(() => {}); }}
                                                                             title="Copy to clipboard"
                                                                             className="flex items-center gap-1 px-2 py-0.5 rounded-md text-[9px] font-medium transition-all hover:bg-bg-input text-text-tertiary hover:text-text-secondary"
                                                                         >

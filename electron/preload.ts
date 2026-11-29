@@ -49,6 +49,8 @@ interface ElectronAPI {
 
   analyzeImageFile: (path: string) => Promise<void>
   quitApp: () => Promise<void>
+  /** Write the OS clipboard from main (works in an unfocused overlay). */
+  clipboardWriteText: (text: string) => Promise<{ success: boolean }>
 
   // LLM Model Management
   getCurrentLlmConfig: () => Promise<{ provider: "ollama" | "gemini"; model: string; isOllama: boolean }>
@@ -547,6 +549,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
 
   analyzeImageFile: (path: string) => ipcRenderer.invoke("analyze-image-file", path),
   quitApp: () => ipcRenderer.invoke("quit-app"),
+  clipboardWriteText: (text: string) => ipcRenderer.invoke("clipboard:write-text", text),
   toggleWindow: () => ipcRenderer.invoke("toggle-window"),
   showWindow: (inactive?: boolean) => ipcRenderer.invoke("show-window", inactive),
   hideWindow: () => ipcRenderer.invoke("hide-window"),

@@ -1,5 +1,6 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { copyText } from '../lib/copyText';
 
 interface ReleaseNoteSection {
     title: string;
@@ -29,7 +30,7 @@ interface UpdateModalProps {
 const CopyBlock = ({ command }: { command: string }) => {
     const [copied, setCopied] = React.useState(false);
     const handleCopy = () => {
-        navigator.clipboard.writeText(command);
+        copyText(command).catch(() => {});
         setCopied(true);
         setTimeout(() => setCopied(false), 2000);
     };
@@ -84,7 +85,7 @@ const UpdateModal: React.FC<UpdateModalProps> = ({
     };
 
     const handleCopyCommand = () => {
-        navigator.clipboard.writeText('xattr -cr /Applications/Natively.app');
+        copyText('xattr -cr /Applications/Natively.app').catch(() => {});
         setCopied(true);
         setTimeout(() => setCopied(false), 2000);
     };
