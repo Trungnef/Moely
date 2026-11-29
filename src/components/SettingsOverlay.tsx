@@ -6,7 +6,7 @@ import {
     Camera, RotateCcw, Eye, Layout, MessageSquare, Crop,
     ChevronDown, ChevronUp, Check, BadgeCheck, Power, Palette, Calendar, Ghost, Sun, Moon, RefreshCw, Info, Globe, FlaskConical, Terminal, Settings, Activity, ExternalLink, Trash2,
     Sparkles, Pencil, Briefcase, Building2, Search, MapPin, CheckCircle, HelpCircle, Zap, SlidersHorizontal, PointerOff,
-    Star, AlertCircle, Gift, Smartphone, Cpu
+    Star, AlertCircle, Gift, Smartphone, Cpu, AlignLeft
 } from 'lucide-react';
 import { analytics } from '../lib/analytics/analytics.service';
 import { AboutSection } from './AboutSection';
@@ -31,6 +31,15 @@ import { getMeetingInterfaceTheme, setMeetingInterfaceTheme, type MeetingInterfa
 import { KeyRecorder } from './ui/KeyRecorder';
 import { ProfileVisualizer, PremiumUpgradeModal } from '../premium';
 import icon from './icon.png';
+
+// Settings › General › Answer length (electron/llm/answerLength.ts). The words
+// are the targets the prompt states for a normal answer at each length.
+type AnswerLength = 'shorter' | 'smart' | 'longer';
+const ANSWER_LENGTH_OPTIONS: Array<{ value: AnswerLength; label: string; description: string }> = [
+    { value: 'shorter', label: 'Shorter', description: '1–2 sentences, 15–35 words' },
+    { value: 'smart', label: 'Smart', description: 'Fits each question (the default)' },
+    { value: 'longer', label: 'Longer', description: 'Fuller answers, 90–200 words' },
+];
 
 // ---------------------------------------------------------------------------
 // StarRating — renders filled/empty stars for culture ratings
@@ -498,6 +507,31 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
         if (patch.autoReplyOnFinal !== undefined) setAutoReplyOnFinal(patch.autoReplyOnFinal);
         if (patch.speculativeAnswers !== undefined) setSpeculativeAnswers(patch.speculativeAnswers);
         await window.electronAPI?.setAutoReplySettings?.(patch);
+    };
+
+    // Answer length (electron/llm/answerLength.ts): one setting for every live
+    // answer path. Smart is the app's default lengths, unchanged.
+    const [answerLength, setAnswerLengthState] = useState<AnswerLength>('smart');
+    const [answerLengthSetByMode, setAnswerLengthSetByMode] = useState(false);
+    const [answerLengthNote, setAnswerLengthNote] = useState<string | null>(null);
+    useEffect(() => {
+        window.electronAPI?.getAnswerLength?.().then(res => {
+            if (res?.value) setAnswerLengthState(res.value);
+            setAnswerLengthSetByMode(res?.setByModePrompt === true);
+        }).catch(() => { /* reads as Smart, which is what answers then use */ });
+    }, [isOpen]); // re-read on open: the active mode's prompt may have changed
+    const chooseAnswerLength = (next: AnswerLength) => {
+        if (next === answerLength) return;
+        const previous = answerLength;
+        setAnswerLengthState(next);
+        setAnswerLengthNote(null);
+        const failed = () => {
+            setAnswerLengthState(previous);
+            setAnswerLengthNote("Couldn't save the answer length. Please try again.");
+        };
+        window.electronAPI?.setAnswerLength?.(next)
+            .then(res => { if (!res?.success) failed(); })
+            .catch(failed);
     };
 
     // AI Response Language
@@ -1845,6 +1879,50 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
                                                         </div>
                                                     </div>
                                                 )}
+
+                                                {/* Answer length */}
+                                                <div className="flex items-center justify-between px-4 py-3 gap-4">
+                                                    <div className="flex items-center gap-4 min-w-0">
+                                                        <div className="w-10 h-10 shrink-0 bg-bg-item-surface rounded-lg border border-border-subtle flex items-center justify-center text-text-tertiary">
+                                                            <AlignLeft size={20} />
+                                                        </div>
+                                                        <div className="min-w-0">
+                                                            <h3 className="text-sm font-bold text-text-primary">Answer length</h3>
+                                                            <p className="text-xs text-text-secondary mt-0.5">
+                                                                {answerLengthNote
+                                                                    ?? (answerLengthSetByMode
+                                                                        ? "Your mode's custom prompt sets the length"
+                                                                        : ANSWER_LENGTH_OPTIONS.find(o => o.value === answerLength)?.description)}
+                                                            </p>
+                                                        </div>
+                                                    </div>
+                                                    <div
+                                                        role="radiogroup"
+                                                        aria-label="Answer length"
+                                                        className="relative grid grid-cols-3 shrink-0 rounded-lg border border-border-subtle bg-bg-input p-0.5"
+                                                    >
+                                                        <span
+                                                            aria-hidden="true"
+                                                            className="absolute inset-y-0.5 left-0.5 rounded-md border border-border-subtle bg-bg-component shadow-sm transition-transform duration-[250ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+                                                            style={{
+                                                                width: 'calc((100% - 4px) / 3)',
+                                                                transform: `translateX(${Math.max(0, ANSWER_LENGTH_OPTIONS.findIndex(o => o.value === answerLength)) * 100}%)`,
+                                                            }}
+                                                        />
+                                                        {ANSWER_LENGTH_OPTIONS.map(o => (
+                                                            <button
+                                                                key={o.value}
+                                                                type="button"
+                                                                role="radio"
+                                                                aria-checked={o.value === answerLength}
+                                                                onClick={() => chooseAnswerLength(o.value)}
+                                                                className={`relative z-10 rounded-md px-2.5 py-1 text-xs font-medium transition-colors duration-150 ease-out ${o.value === answerLength ? 'text-text-primary' : 'text-text-secondary hover:text-text-primary'}`}
+                                                            >
+                                                                {o.label}
+                                                            </button>
+                                                        ))}
+                                                    </div>
+                                                </div>
 
                                                 {/* Auto Scroll */}
                                                 <div className="flex items-center justify-between px-4 py-3">

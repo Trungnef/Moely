@@ -36,6 +36,9 @@ export interface AppSettings {
     localWhisperPerChannelEnabled?: boolean;
     localWhisperModelMic?: string;
     localWhisperModelSystem?: string;
+    // Settings › General › Answer length (electron/llm/answerLength.ts).
+    // Absent = Smart (the app's default lengths, unchanged).
+    answerLength?: 'shorter' | 'smart' | 'longer';
 }
 
 export class SettingsManager {

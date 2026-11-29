@@ -4,6 +4,7 @@ import { TINY_WHAT_TO_ANSWER_PROMPT } from "./tinyPrompts";
 import { estimateTokens } from "./modelCapabilities";
 import { TemporalContext } from "./TemporalContextBuilder";
 import { IntentResult } from "./IntentClassifier";
+import { withAnswerLengthDirective } from "./answerLength";
 
 // Dynamically imported to avoid circular dependency at module load time
 type ModesManagerType = {
@@ -125,9 +126,11 @@ ${sessionDigest.trim().slice(0, 3000)}
             // doubled up to ~40k chars of reference files per request.
             const enrichedTranscript = `CONVERSATION:\n${workingTranscript}`;
 
-            const fullMessage = extraContext
+            const baseMessage = extraContext
                 ? `${extraContext}\n\n${enrichedTranscript}`
                 : enrichedTranscript;
+            // Settings › General › Answer length: Smart (default) adds nothing.
+            const fullMessage = withAnswerLengthDirective(baseMessage, { question, intent: intentResult?.intent, spoken: true });
 
             // ── Step 4: Resolve the system prompt (base + active mode suffix) ─
             // UNIVERSAL_WHAT_TO_ANSWER_PROMPT carries CORE_IDENTITY + EXECUTION_CONTRACT

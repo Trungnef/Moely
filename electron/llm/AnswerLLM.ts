@@ -1,6 +1,7 @@
 import { LLMHelper } from "../LLMHelper";
 import { UNIVERSAL_ANSWER_PROMPT } from "./prompts";
 import { TINY_ANSWER_PROMPT } from "./tinyPrompts";
+import { withAnswerLengthDirective } from "./answerLength";
 
 export class AnswerLLM {
     private llmHelper: LLMHelper;
@@ -16,7 +17,9 @@ export class AnswerLLM {
         try {
             const promptOverride = this.llmHelper.getPromptTier() === 'tiny' ? TINY_ANSWER_PROMPT : UNIVERSAL_ANSWER_PROMPT;
             const fittedContext = context ? this.llmHelper.fitContextForCurrentModel(context) : context;
-            const stream = this.llmHelper.streamChat(question, undefined, fittedContext, promptOverride);
+            // Settings › General › Answer length (unchanged under Smart).
+            const message = withAnswerLengthDirective(question, { question, spoken: true });
+            const stream = this.llmHelper.streamChat(message, undefined, fittedContext, promptOverride);
 
             let fullResponse = "";
             for await (const chunk of stream) {
