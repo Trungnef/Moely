@@ -6,6 +6,31 @@ import { loadNativeModule } from './nativeModuleLoader';
 const NativeModule: any = loadNativeModule();
 const { SystemAudioCapture: RustAudioCapture } = NativeModule || {};
 
+/**
+ * Copies the native capture lifecycle lines into the app log: which backend
+ * started and how long init took, a requested device that failed over to the
+ * default, how each run ended, how long joins took. Native println output
+ * never reaches the debug log, least of all in a packaged Windows build, so
+ * without this a capture failure there left only the final error string.
+ */
+function flushNativeCaptureLog(): void {
+    const take = NativeModule?.takeNativeCaptureLog;
+    if (typeof take !== 'function') return; // an older .node, or no native module
+    let lines: Array<{ atMs: number; message: string }>;
+    try {
+        lines = take();
+    } catch (e) {
+        console.warn('[SystemAudioCapture] Reading the native capture log failed:', e);
+        return;
+    }
+    const now = Date.now();
+    for (const line of lines) {
+        // Lines are drained at checkpoints, so say when one is old news.
+        const lagMs = Math.round(now - line.atMs);
+        console.log(lagMs > 1000 ? `${line.message} (${lagMs} ms ago)` : line.message);
+    }
+}
+
 export class SystemAudioCapture extends EventEmitter {
     private isRecording: boolean = false;
     private deviceId: string | null = null;
@@ -48,6 +73,11 @@ export class SystemAudioCapture extends EventEmitter {
         return this.detectedSampleRate;
     }
 
+    /** The output device id this capture was asked to bind to; null = the default route. */
+    public getRequestedDeviceId(): string | null {
+        return this.deviceId;
+    }
+
     /**
      * Start capturing audio
      */
@@ -81,8 +111,12 @@ export class SystemAudioCapture extends EventEmitter {
             this.monitor.start((err: Error | null, chunk: Buffer) => {
                 // napi v3 ThreadsafeFunction passes (err, arg) format
                 if (err) {
+                    flushNativeCaptureLog();
                     console.error('[SystemAudioCapture] Callback error:', err);
-                    this.isRecording = false; // Allow recovery via restart
+                    // Allow recovery via restart: the native thread has ended, and
+                    // since upstream #729 the native start() joins such a thread
+                    // instead of answering "Capture already running".
+                    this.isRecording = false;
                     this.emit('error', err);
                     return;
                 }
@@ -94,6 +128,8 @@ export class SystemAudioCapture extends EventEmitter {
                     // emit trailing finals deterministically.
                     if (!this.isRecording) return;
                     this.chunkCount++;
+                    // Init has finished by the first chunk: log how it went.
+                    if (this.chunkCount === 1) flushNativeCaptureLog();
                     if (this.chunkCount <= 3 || this.chunkCount % 500 === 0) {
                         console.log(`[SystemAudioCapture] Chunk #${this.chunkCount}: ${chunk.length} bytes from Rust`);
                     }
@@ -119,6 +155,9 @@ export class SystemAudioCapture extends EventEmitter {
             // Fetch real sample rate as soon as monitor starts
             if (typeof this.monitor.getSampleRate === 'function' || typeof this.monitor.get_sample_rate === 'function') {
                 const pollRate = () => {
+                    // Also a drain checkpoint: a silent capture sends no chunk,
+                    // and its init line should not wait for the next error/stop.
+                    flushNativeCaptureLog();
                     const rate = typeof this.monitor?.getSampleRate === 'function' 
                         ? this.monitor.getSampleRate() 
                         : this.monitor?.get_sample_rate?.();
@@ -141,6 +180,7 @@ export class SystemAudioCapture extends EventEmitter {
             console.error('[SystemAudioCapture] Failed to start:', error);
             this.isRecording = false;
             this.monitor = null; // Force recreation on next start() — device may have changed
+            flushNativeCaptureLog();
             this.emit('error', error);
         }
     }
@@ -181,6 +221,7 @@ export class SystemAudioCapture extends EventEmitter {
             } catch (e) {
                 console.error('[SystemAudioCapture] Error stopping (deferred):', e);
             }
+            flushNativeCaptureLog();
         });
         this.emit('stop');
     }

@@ -78,6 +78,20 @@ impl SpeakerStream {
         }
     }
 
+    /// The macOS backends do not report a platform stop in this build; the
+    /// Windows loopback does (see speaker/stop_signal.rs). Always None here.
+    pub fn take_stop_error(&self) -> Option<String> {
+        None
+    }
+
+    /// Short name of the active backend, for the capture log.
+    pub fn backend_name(&self) -> &'static str {
+        match &self.backend {
+            BackendStream::CoreAudio(_) => "coreaudio",
+            BackendStream::Sck(_) => "sck",
+        }
+    }
+
     pub fn take_consumer(&mut self) -> Option<HeapCons<f32>> {
         match &mut self.backend {
             BackendStream::CoreAudio(s) => s.take_consumer(),

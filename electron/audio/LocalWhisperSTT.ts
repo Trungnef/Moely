@@ -37,6 +37,25 @@ import path from 'path';
 import { resampleToF32 } from './whisper/audioResampler';
 import { VadProcessor } from './whisper/vadProcessor';
 import { filterHallucination } from './whisper/hallucinationFilter';
+
+/**
+ * Whisper sometimes returns its own prompt for audio with no speech in it.
+ * Upstream drops a "Glossary: ..." echo (isGlossaryEcho); this fork sends the
+ * context prompt as plain text, so the same echo is a result whose words are
+ * a contiguous run (3+ words) of the prompt, or "Glossary" plus prompt words.
+ */
+function isPromptEcho(text: string, prompt: string): boolean {
+    if (!prompt || !text) return false;
+    const norm = (s: string) => s.toLowerCase().normalize('NFC').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    const t = norm(text);
+    const p = norm(prompt);
+    if (!t || !p) return false;
+    if (t.startsWith('glossary')) {
+        const allowed = new Set(p.split(' '));
+        return t.split(' ').every((w) => w === 'glossary' || allowed.has(w));
+    }
+    return t.split(' ').length >= 3 && ` ${p} `.includes(` ${t} `);
+}
 import { configureTransformersCache } from './whisper/modelManager';
 import { modelPreloader } from './whisper/modelPreloader';
 import { buildWorkerInitMessage } from './whisper/inferenceConfig';
@@ -123,6 +142,8 @@ export class LocalWhisperSTT extends EventEmitter {
     private lastPartialText = '';
     private lastEmittedText = '';
     private streamingTaskInFlight = false;
+    /** Final (t*) transcribes posted to the worker and not yet answered. */
+    private finalTasksOutstanding = 0;
     private streamingTaskId: string | null = null;
 
     constructor(modelId: string) {
@@ -357,6 +378,11 @@ export class LocalWhisperSTT extends EventEmitter {
         if (!this.vad.isInSpeech()) { this.recordStreamingStall(); return; }
         // Don't stack streaming requests — wait for the previous one to finish.
         if (this.streamingTaskInFlight) { this.recordStreamingStall(); return; }
+        // A final still on the worker goes first. On a model slower than speech
+        // a partial started now runs before the next final can, and finals
+        // queued behind partials that never showed (upstream 441c268e:
+        // Distil Medium EN, finals 12-25 s after the speech).
+        if (this.finalTasksOutstanding > 0) return;
 
         const open = this.vad.peekOpenSegment();
         if (!open || open.durationMs < this.streamingMinAudioMs) {
@@ -397,6 +423,12 @@ export class LocalWhisperSTT extends EventEmitter {
      * baseline (no emit — agreement requires two passes). Subsequent passes
      * emit only the *new* committed text as an interim transcript.
      */
+    // Hallucination filter plus the prompt-echo check (see isPromptEcho).
+    private cleanResult(text: string): string {
+        const cleaned = filterHallucination(text ?? '');
+        return isPromptEcho(cleaned, this.contextPromptSentToWorker) ? '' : cleaned;
+    }
+
     private handleStreamingPartial(text: string): void {
         this.streamingTaskInFlight = false;
         // Worker just became free → recover from any backoff state so the
@@ -405,7 +437,7 @@ export class LocalWhisperSTT extends EventEmitter {
         this.streamingStallCount = 0;
         this.streamingNextDelayMs = this.streamingIntervalBaseMs;
 
-        const cleaned = filterHallucination(text);
+        const cleaned = this.cleanResult(text);
         if (!cleaned) return;
 
         // Streaming-class models (Moonshine) produce stable, deterministic
@@ -549,6 +581,7 @@ export class LocalWhisperSTT extends EventEmitter {
     private sendTranscribe(audio: Float32Array, streaming: boolean): void {
         if (!this.worker) return;
         const taskId = `${streaming ? 's' : 't'}${++this.taskCounter}`;
+        if (!streaming) this.finalTasksOutstanding++;
         const copy = audio.slice();
         this.worker.postMessage(
             { type: 'transcribe', taskId, audio: copy, language: this.language, streaming },
@@ -559,6 +592,7 @@ export class LocalWhisperSTT extends EventEmitter {
     /* ──────────────── Worker lifecycle ──────────────── */
 
     private spawnWorker(): void {
+        this.finalTasksOutstanding = 0;
         const warm = modelPreloader.takeWarmWorker(this.modelId);
         if (warm) {
             console.log(`[LocalWhisperSTT] Using preloaded warm worker for ${this.modelId}`);
@@ -600,7 +634,8 @@ export class LocalWhisperSTT extends EventEmitter {
                 }
                 this.handleStreamingPartial(msg.text);
             } else if (msg.type === 'result') {
-                const text = filterHallucination(msg.text);
+                if (msg.taskId?.startsWith('t')) this.finalTasksOutstanding = Math.max(0, this.finalTasksOutstanding - 1);
+                const text = this.cleanResult(msg.text);
                 if (text) {
                     if (this.segmentOpenedAt > 0) {
                         const dt = performance.now() - this.segmentOpenedAt;
@@ -616,6 +651,7 @@ export class LocalWhisperSTT extends EventEmitter {
                 this.segmentOpenedAt = 0;
             } else if (msg.type === 'error') {
                 console.error('[LocalWhisperSTT] Worker error:', msg.message);
+                if (msg.taskId?.startsWith('t')) this.finalTasksOutstanding = Math.max(0, this.finalTasksOutstanding - 1);
                 // If the failed task was the in-flight streaming one, unblock
                 // the loop so the next tick can fire.
                 if (msg.taskId && msg.taskId === this.streamingTaskId) {
