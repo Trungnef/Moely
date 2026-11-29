@@ -54,6 +54,28 @@ export declare function getInputDevices(): Array<AudioDeviceInfo>
 
 export declare function getOutputDevices(): Array<AudioDeviceInfo>
 
+export interface OutputDevicePeak {
+  id: string
+  peak: number
+}
+
+export interface OutputRouteProbe {
+  /** Live output peak (0.0–1.0) of every active render endpoint. */
+  peaks: Array<OutputDevicePeak>
+  /** eConsole default render endpoint. */
+  defaultId: string
+  /** eCommunications default render endpoint — where Teams/Zoom/Discord play. */
+  commsId: string
+}
+
+/**
+ * Windows: where audio is actually playing right now (see
+ * speaker::windows::output_device_peaks) plus both role defaults. Empty
+ * elsewhere — macOS has no per-device output meter, and JS treats an empty
+ * probe as "no evidence".
+ */
+export declare function probeOutputRoutes(): Promise<OutputRouteProbe>
+
 /**
  * Validates an existing Dodo Payments license key against the live API.
  *

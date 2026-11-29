@@ -589,8 +589,12 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
 
     // Screen Recording Permission Warning Banner
     const [systemAudioWarning, setSystemAudioWarning] = useState<string | null>(null);
+    // Whether the banner currently shown is a terminal capture failure (the
+    // only kind a successful output rebuild may clear).
+    const systemAudioWarningTerminalRef = useRef(false);
     useEffect(() => {
         const unsub = window.electronAPI?.onSystemAudioPermissionDenied?.((message: string) => {
+            systemAudioWarningTerminalRef.current = false;
             setSystemAudioWarning(message);
             setIsExpanded(true); // Force overlay open so user sees the warning
         });
@@ -609,9 +613,25 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
             // recovery attempts shouldn't spam the banner since recovery
             // typically succeeds within ~1.5s.
             if (payload.terminal || payload.stuck) {
+                systemAudioWarningTerminalRef.current = !!payload.terminal;
                 setSystemAudioWarning(payload.message);
                 setIsExpanded(true);
             }
+        });
+        return () => unsub?.();
+    }, []);
+
+    // A route flow (default-output change, device-mismatch switch, Settings
+    // reconfigure) just rebuilt the system capture on a working device, so a
+    // terminal "system audio gave up" banner describes a capture that no longer
+    // exists. Only terminal ones: a non-terminal warning (e.g. "meeting audio is
+    // on another device") may still be true. Permission banners are left alone.
+    useEffect(() => {
+        const unsub = window.electronAPI?.onDeviceSelectionApplied?.((payload) => {
+            if (payload.kind !== 'output' || payload.fellBack) return;
+            if (!systemAudioWarningTerminalRef.current) return;
+            systemAudioWarningTerminalRef.current = false;
+            setSystemAudioWarning(null);
         });
         return () => unsub?.();
     }, []);

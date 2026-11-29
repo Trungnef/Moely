@@ -166,6 +166,7 @@ import { SystemAudioCapture } from "./audio/SystemAudioCapture"
 import { MicrophoneCapture } from "./audio/MicrophoneCapture"
 import { AudioDevices } from "./audio/AudioDevices"
 import { loadNativeModule } from "./audio/nativeModuleLoader"
+import { OutputRouteMismatchDetector } from "./audio/outputRouteMismatch"
 import { GoogleSTT } from "./audio/GoogleSTT"
 import { RestSTT } from "./audio/RestSTT"
 import { DeepgramStreamingSTT } from "./audio/DeepgramStreamingSTT"
@@ -224,6 +225,24 @@ import { PhoneMirrorService } from "./services/PhoneMirrorService"
 import { setVerboseLoggingFlag } from "./verboseLog"
 import { ReleaseNotesManager } from "./update/ReleaseNotesManager"
 import { OllamaManager } from './services/OllamaManager'
+
+/**
+ * Peak-to-peak of an Int16LE PCM chunk above which a system-audio chunk counts
+ * as real signal (same floor as upstream's systemAudioHealthClassifier).
+ */
+const MEANINGFUL_SYSTEM_AUDIO_PEAK_TO_PEAK = 100;
+
+function peakToPeakInt16LE(chunk: Buffer): number {
+  if (!Buffer.isBuffer(chunk) || chunk.length < 2) return 0;
+  let min = 32767;
+  let max = -32768;
+  for (let i = 0; i + 1 < chunk.length; i += 2) {
+    const s = chunk.readInt16LE(i);
+    if (s < min) min = s;
+    if (s > max) max = s;
+  }
+  return max - min;
+}
 
 export class AppState {
   private static instance: AppState | null = null
@@ -1278,6 +1297,16 @@ export class AppState {
   private wireSystemCapture(capture: SystemAudioCapture, label: string = ''): void {
     const prefix = label ? `[Main] ${label} ` : '[Main] ';
     let chunkCount = 0;
+    let firstChunkAtMs = 0;
+    // Last chunk that carried real signal (peak-to-peak above the floor), for
+    // the Windows output-route-mismatch watcher. null: none yet this capture.
+    let lastMeaningfulSignalAtMs: number | null = null;
+    // Callers assign this.systemAudioCapture before wiring; the old capture's
+    // quiet time must not be read as this one's (route-mismatch watcher).
+    if (this.systemAudioCapture === capture) {
+      this._systemAudioQuietSinceMs = 0;
+      this._systemAudioHeardSignal = false;
+    }
     // Watchdog: if no chunks arrive within 8s of capture start, the most likely
     // causes are (a) Screen Recording permission was revoked between the TCC
     // check and SCK init, (b) the meeting app routes audio to a device the
@@ -1286,6 +1315,14 @@ export class AppState {
     // audio isn't being picked up — instead of staring at an empty transcript.
     let stuckTimer: NodeJS.Timeout | null = null;
     const armStuckWatchdog = () => {
+      // A restart of this same wrapper (mic recovery pauses and resumes system
+      // audio) is a new stream: its age and quiet time start over too.
+      firstChunkAtMs = 0;
+      lastMeaningfulSignalAtMs = null;
+      if (this.systemAudioCapture === capture) {
+        this._systemAudioQuietSinceMs = 0;
+        this._systemAudioHeardSignal = false;
+      }
       if (stuckTimer) clearTimeout(stuckTimer);
       stuckTimer = setTimeout(() => {
         if (this.systemAudioCapture !== capture) return; // capture was replaced
@@ -1373,6 +1410,30 @@ export class AppState {
       if (chunkCount === 1 && stuckTimer) {
         clearTimeout(stuckTimer);
         stuckTimer = null;
+      }
+      // Route-mismatch watcher input: when this capture last carried real
+      // signal (its first chunk, until it ever does) and whether it ever has.
+      if (peakToPeakInt16LE(chunk) > MEANINGFUL_SYSTEM_AUDIO_PEAK_TO_PEAK) {
+        lastMeaningfulSignalAtMs = now;
+      }
+      if (this.systemAudioCapture === capture) {
+        this._systemAudioQuietSinceMs = lastMeaningfulSignalAtMs ?? (firstChunkAtMs || now);
+        this._systemAudioHeardSignal = lastMeaningfulSignalAtMs != null;
+      }
+      // A capture that has delivered audio for a minute proves the last
+      // recovery worked, so later unrelated failures get a fresh 3-attempt
+      // budget. Before, three failures spread over hours exhausted it for the
+      // rest of the meeting (and the fourth now raises a terminal banner).
+      if (firstChunkAtMs === 0) {
+        firstChunkAtMs = now;
+      } else if (
+        this._systemAudioRecoveryAttempts > 0
+        && now - firstChunkAtMs >= 60_000
+        && this.systemAudioCapture === capture
+        && !this._systemAudioRecoveryInProgress
+      ) {
+        this._systemAudioRecoveryAttempts = 0;
+        this._systemAudioConsecutiveFailures = 0;
       }
       if (!this._sysSttRateApplied && this.googleSTT && this.systemAudioCapture === capture) {
         const rate = capture.getSampleRate();
@@ -2164,6 +2225,33 @@ export class AppState {
         console.warn(
           `[AudioRecovery] Skipping recovery — already in progress or max attempts (${this._systemAudioRecoveryAttempts}/3) reached.`,
         );
+        // Native init failures (CoreAudio tap + SCK both failing, WASAPI init
+        // timeout) arrive asynchronously through this handler AFTER the
+        // recovery's synchronous start() "succeeded", so the catch below never
+        // sees them. The error that lands here after the third recovery is the
+        // only evidence that recovery is exhausted — make it terminal, or the
+        // renderer (which hides non-terminal banners) shows nothing at all.
+        // Attempts is bumped past 3 so this fires once; every reset site
+        // (meeting start, route change, 60 s healthy) re-arms it by zeroing it.
+        if (!this._systemAudioRecoveryInProgress && this._systemAudioRecoveryAttempts === 3) {
+          this._systemAudioRecoveryAttempts++;
+          // Wait out one default-output watcher tick (4s) first. Unplugging
+          // the device the capture was bound to fails it AND changes the
+          // default output; the route flow then rebuilds the capture and zeroes
+          // the counter, and a "gave up" banner would sit over working audio.
+          const failedCapture = this.systemAudioCapture;
+          setTimeout(() => {
+            if (!this.isMeetingActive) return;
+            if (this.systemAudioCapture !== failedCapture || this._systemAudioRecoveryAttempts !== 4) return;
+            this.broadcast('audio-capture-failed', {
+              channel: 'system',
+              message: `System audio capture gave up after 3 attempts. Last error: ${err.message}`,
+              attempt: 3,
+              maxAttempts: 3,
+              terminal: true,
+            });
+          }, 5000).unref?.();
+        }
         return;
       }
 
@@ -2228,6 +2316,7 @@ export class AppState {
             maxAttempts: 3,
             terminal: true,
           });
+          this._systemAudioRecoveryAttempts++; // terminal sent — see the skip branch above
         }
       } finally {
         this._systemAudioRecoveryInProgress = false;
@@ -2307,9 +2396,115 @@ export class AppState {
       this._defaultOutputWatcherInterval = null;
     }
     this._lastObservedDefaultOutputId = null;
+    this.stopOutputRouteMismatchWatcher();
   }
 
-  private async handleDefaultOutputChanged(): Promise<void> {
+  // ── Output-route mismatch (Windows; ported from upstream 754d27e2) ─────────
+  // WASAPI loopback hears one endpoint. A meeting app on a different one (the
+  // eCommunications default Teams/Zoom use, or a device picked in the app's own
+  // settings) gave a transcript with no interviewer and no banner. Each
+  // endpoint's live output peak tells us where audio is actually playing;
+  // outputRouteMismatch.ts decides when that is evidence enough to re-target
+  // the capture or warn. macOS has no per-device output meter
+  // (probeOutputRoutes is empty there), so this is Windows-only.
+  private _outputRouteMismatchInterval: NodeJS.Timeout | null = null;
+  private readonly _outputRouteMismatch = new OutputRouteMismatchDetector();
+  /** When the live system capture last carried real signal (or first chunked); 0 = no chunk yet. */
+  private _systemAudioQuietSinceMs = 0;
+  /** The live system capture has carried real signal at least once. */
+  private _systemAudioHeardSignal = false;
+  private _outputRouteProbeInFlight = false;
+
+  private startOutputRouteMismatchWatcher(): void {
+    if (process.platform !== 'win32' || this._outputRouteMismatchInterval) return;
+    const NativeModule: any = loadNativeModule();
+    if (!NativeModule || typeof NativeModule.probeOutputRoutes !== 'function') {
+      console.log('[OutputRouteMismatch] Native probeOutputRoutes unavailable — skipping.');
+      return;
+    }
+    this._outputRouteMismatch.reset();
+    this._outputRouteMismatchInterval = setInterval(() => {
+      this.checkOutputRouteMismatch(NativeModule).catch((err) => {
+        console.warn('[OutputRouteMismatch] Probe failed:', err);
+      });
+    }, 1000);
+    this._outputRouteMismatchInterval.unref?.();
+  }
+
+  private stopOutputRouteMismatchWatcher(): void {
+    if (this._outputRouteMismatchInterval) {
+      clearInterval(this._outputRouteMismatchInterval);
+      this._outputRouteMismatchInterval = null;
+    }
+  }
+
+  private async checkOutputRouteMismatch(NativeModule: any): Promise<void> {
+    if (this._isQuitting || !this.isMeetingActive) return;
+    if (this._defaultOutputSwitchInProgress || this._systemAudioRecoveryInProgress) return;
+    if (this._outputRouteProbeInFlight) return;
+    const capture = this.systemAudioCapture;
+    if (!capture) return;
+    // Only spend the probe while the capture is quiet — a mismatch is invisible
+    // while it is carrying the interviewer, and the detector needs no history
+    // older than its 5s window.
+    if (this._systemAudioQuietSinceMs === 0 || Date.now() - this._systemAudioQuietSinceMs < 1000) return;
+
+    let probe: { peaks: { id: string; peak: number }[]; defaultId: string; commsId: string };
+    this._outputRouteProbeInFlight = true;
+    try {
+      probe = await NativeModule.probeOutputRoutes();
+    } finally {
+      this._outputRouteProbeInFlight = false;
+    }
+    // The world may have moved while the worker ran.
+    if (this._isQuitting || !this.isMeetingActive || this.systemAudioCapture !== capture) return;
+    if (this._defaultOutputSwitchInProgress || this._systemAudioRecoveryInProgress) return;
+
+    const { peaks, defaultId, commsId } = probe;
+    const capturedId = capture.getRequestedDeviceId() || defaultId;
+    const decision = this._outputRouteMismatch.observe({
+      nowMs: Date.now(),
+      quietSinceMs: this._systemAudioQuietSinceMs,
+      heardSignal: this._systemAudioHeardSignal,
+      capturedId,
+      explicit: !!this._lastRequestedOutputDeviceId,
+      defaultId,
+      commsId,
+      peaks,
+    });
+    if (decision.type === 'none') return;
+
+    let names = new Map<string, string>();
+    try {
+      names = new Map((NativeModule.getOutputDevices?.() || []).map((d: { id: string; name: string }) => [d.id, d.name]));
+    } catch { /* names are cosmetic */ }
+    const playing = names.get(decision.deviceId) || 'another output device';
+    const listening = names.get(capturedId) || 'the default output';
+
+    if (decision.type === 'switch') {
+      console.warn(`[OutputRouteMismatch] Audio is playing on "${playing}" while the capture on "${listening}" is silent — re-targeting system audio.`);
+      this.handleDefaultOutputChanged(decision.deviceId).catch((err) => {
+        console.error('[OutputRouteMismatch] Re-target failed:', err);
+      });
+      return;
+    }
+    const message = `Audio is playing on ${playing}, but Natively is listening to ${listening}. Choose ${playing} as the output device in Settings → Audio.`;
+    console.warn(`[OutputRouteMismatch] ${message}`);
+    this.broadcast('audio-capture-failed', {
+      channel: 'system',
+      message,
+      attempt: 0,
+      maxAttempts: 3,
+      terminal: false,
+      stuck: true,
+    });
+  }
+
+  /**
+   * @param bindToDeviceId set by the Windows output-route-mismatch watcher: bind
+   *   the rebuilt capture to this endpoint instead of following the default.
+   */
+  private async handleDefaultOutputChanged(bindToDeviceId?: string): Promise<void> {
     if (this._defaultOutputSwitchInProgress) return;
     this._defaultOutputSwitchInProgress = true;
     try {
@@ -2327,20 +2522,24 @@ export class AppState {
       // Pass undefined (not the new device id) so CoreAudio picks up the new
       // default at construction time. This is intentional: binding to a
       // stable id would defeat the whole point of "follow the user's route".
-      const fresh = new SystemAudioCapture(undefined);
+      // The one exception is a Windows route-mismatch re-target, which names
+      // the endpoint the meeting is actually playing on.
+      const fresh = new SystemAudioCapture(bindToDeviceId);
       this.systemAudioCapture = fresh;
-      this.wireSystemCapture(fresh, '(RouteChanged)');
+      this.wireSystemCapture(fresh, bindToDeviceId ? '(RouteMismatch)' : '(RouteChanged)');
       fresh.start();
       // Tell the renderer what's happening so any "interviewer went silent"
       // banners can clear once chunks resume.
       this.broadcastDeviceSelection({
         kind: 'output',
         requested: null,
-        actual: 'default',
+        actual: bindToDeviceId ?? 'default',
         fellBack: false,
-        reason: 'output-route-changed',
+        reason: bindToDeviceId ? 'output-route-mismatch' : 'output-route-changed',
       });
-      console.log('[DefaultOutputWatcher] CoreAudio Tap rebound to new default output.');
+      console.log(bindToDeviceId
+        ? '[OutputRouteMismatch] System audio re-targeted to the endpoint the meeting is playing on.'
+        : '[DefaultOutputWatcher] CoreAudio Tap rebound to new default output.');
     } finally {
       this._defaultOutputSwitchInProgress = false;
     }
@@ -2703,6 +2902,9 @@ export class AppState {
         // output or if the native binary lacks the getDefaultOutputDeviceId
         // export.
         this.startDefaultOutputWatcher();
+        // Windows only: notice a meeting playing on an endpoint the loopback
+        // is not bound to (no-op elsewhere or on an older native binary).
+        this.startOutputRouteMismatchWatcher();
 
         if (this._verboseLogging) {
           const requestedInput = metadata?.audio?.inputDeviceId || 'default';

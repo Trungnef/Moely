@@ -45,5 +45,17 @@ core-foundation = "0.10"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 wasapi = "0.13.0"
-windows = { version = "0.52.0", features = ["Win32_Media_Audio", "Win32_System_Com", "Win32_System_Threading"] }
+windows = { version = "0.52.0", features = [
+    "Win32_Media_Audio",
+    # Win32_Media_Audio_Endpoints — IAudioMeterInformation: per-endpoint output
+    #                               peak, to see which device the meeting plays on.
+    "Win32_Media_Audio_Endpoints",
+    # Win32_Foundation + Win32_System_Com_StructuredStorage + Win32_System_Variant
+    #                             — required by the binding's gate on IMMDevice::Activate.
+    "Win32_Foundation",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+    "Win32_System_Com",
+    "Win32_System_Threading",
+] }
 tracing = "0.1.44"
