@@ -2,6 +2,8 @@
 // Deterministic transcript cleaner - NO LLM calls
 // Fast string-based processing for interview copilot
 
+import { mergeMidSentenceSplits } from './splitQuestionJoin';
+
 export interface TranscriptTurn {
     role: 'interviewer' | 'user' | 'assistant';
     text: string;
@@ -150,7 +152,9 @@ export function prepareTranscriptForWhatToAnswer(
     turns: TranscriptTurn[],
     maxTurns: number = 12
 ): string {
-    const cleaned = cleanTranscript(turns);
+    // Rejoin interviewer sentences the STT provider split mid-sentence (#773)
+    // before cleaning, while the raw punctuation is still there.
+    const cleaned = cleanTranscript(mergeMidSentenceSplits(turns));
     const sparsified = sparsifyTranscript(cleaned, maxTurns);
     return formatTranscriptForLLM(sparsified);
 }

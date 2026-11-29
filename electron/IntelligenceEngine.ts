@@ -2,6 +2,7 @@
 // LLM mode routing and orchestration.
 // Extracted from IntelligenceManager to decouple LLM logic from state management.
 
+import { endsMidSentence, latestInterviewerQuestion, MID_SENTENCE_MAX_GAP_MS } from './llm/splitQuestionJoin';
 import { EventEmitter } from 'events';
 import { LLMHelper } from './LLMHelper';
 import { SessionTracker, TranscriptSegment, SuggestionTrigger, ContextItem } from './SessionTracker';
@@ -125,13 +126,16 @@ export class IntelligenceEngine extends EventEmitter {
     private readonly AUTO_ANSWER_MIN_WORDS = 2;
     // Consecutive interviewer turns closer than this (and with no user speech between)
     // are treated as one question split by pauses.
-    private turnChain: Array<{ text: string; endedAt: number; answered: boolean }> = [];
+    private turnChain: Array<{ text: string; endedAt: number; answered: boolean; midSentence?: boolean }> = [];
     private turnStartedAt = 0; // first interim/final of the turn being collected
     private readonly TURN_CHAIN_GAP_MS = 5000;
     private readonly TURN_CHAIN_MAX = 6;
     // Extra wait before answering a comment-style prompt (no question signal).
     private statementTimer: ReturnType<typeof setTimeout> | null = null;
     private readonly STATEMENT_GRACE_MS = 1500;
+    // A fragment the STT provider cut off mid-sentence ("... Can you") waits this long
+    // for the rest of the sentence before it is answered as it stands (#773).
+    private readonly MID_SENTENCE_GRACE_MS = 2500;
     // Interviewer words heard recently — used to recognise speaker→mic echo.
     private recentInterviewerWords: Array<{ words: Set<string>; at: number }> = [];
     private readonly ECHO_WINDOW_MS = 8000;
@@ -338,14 +342,37 @@ export class IntelligenceEngine extends EventEmitter {
         // chain starts a new chain; a continuation ("And not just …?") extends it.
         const startsNewQuestion = /^(what|why|how|when|where|which|who|can|could|would|will|do|does|did|is|are|have|has|tell|please|let me|let's|i have another|another question|next question)\b/i.test(fragment);
         // Gap = silence between the previous fragment's end and this one's first word.
-        if (!last || startedAt - last.endedAt > this.TURN_CHAIN_GAP_MS || this.lastUserSpeechTime > last.endedAt ||
+        // A fragment cut off mid-sentence keeps the chain open longer (upstream #773: 8 s).
+        const chainGapMs = last?.midSentence ? Math.max(this.TURN_CHAIN_GAP_MS, MID_SENTENCE_MAX_GAP_MS) : this.TURN_CHAIN_GAP_MS;
+        if (!last || startedAt - last.endedAt > chainGapMs || this.lastUserSpeechTime > last.endedAt ||
             (startsNewQuestion && this.turnChain.some(f => f.answered))) {
             this.turnChain = [];
         }
-        this.turnChain.push({ text: fragment, endedAt: now, answered: false });
+        const midSentence = endsMidSentence(fragment);
+        this.turnChain.push({ text: fragment, endedAt: now, answered: false, midSentence });
         if (this.turnChain.length > this.TURN_CHAIN_MAX) this.turnChain.shift();
         const question = this.turnChain.map(f => f.text).join(' ');
 
+        if (!this.isAutoReplyEnabled()) return;
+
+        if (midSentence) {
+            // The provider ended a final mid-sentence ("...what would be a pseudo code? Can you"
+            // | "think of?"). Wait for the rest: new interviewer speech cancels this timer and
+            // the chain then carries this fragment into the full sentence. If nothing follows,
+            // answer what was said.
+            console.log(`[IntelligenceEngine] Turn ended (${reason}) mid-sentence — waiting for the rest: "${fragment.slice(-60)}"`);
+            this.clearStatementTimer();
+            this.statementTimer = setTimeout(() => {
+                this.statementTimer = null;
+                this.evaluateChainedTurn(fragment, question, confidences, `${reason}+midsentence`);
+            }, this.MID_SENTENCE_GRACE_MS);
+            return;
+        }
+        this.evaluateChainedTurn(fragment, question, confidences, reason);
+    }
+
+    /** Decide whether the (chained) turn is a prompt and answer it, now or after the statement grace. */
+    private evaluateChainedTurn(fragment: string, question: string, confidences: number[], reason: string): void {
         if (!this.isAutoReplyEnabled()) return;
 
         if (question.split(/\s+/).filter(Boolean).length < this.AUTO_ANSWER_MIN_WORDS) return;
@@ -689,7 +716,11 @@ export class IntelligenceEngine extends EventEmitter {
 
             // Classify the question being answered. For auto/speculative triggers that is
             // the aggregated/partial text; the last *final* turn is often the previous question.
-            const intentSource = (question && question.trim()) ? question : this.session.getLastInterviewerTurn();
+            // Manual press: the latest interviewer turn, rejoined when the STT provider split
+            // it mid-sentence ("... Can you" | "think of?", #773).
+            const intentSource = (question && question.trim())
+                ? question
+                : (latestInterviewerQuestion(transcriptTurns) ?? this.session.getLastInterviewerTurn());
             const intentResult = await classifyIntent(
                 intentSource,
                 preparedTranscript,
