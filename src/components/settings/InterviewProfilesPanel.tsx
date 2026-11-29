@@ -30,7 +30,10 @@ interface Draft {
     id?: string;
     kind: PresetKind;
     name: string;
+    /** The profile name when the editor opened: the Mode is renamed along only if it matched. */
+    originalName: string;
     modeId: string | null;
+    templateType: string;
     customContext: string;
     customNotes: string;
     sttLanguage: string;
@@ -47,6 +50,13 @@ const MAX_TOTAL_CHARS = 40_000;
 const fieldCls = 'w-full bg-bg-input border border-border-subtle rounded-xl px-3 py-2 text-[13px] text-text-primary focus:outline-none focus:border-border-muted';
 const labelCls = 'block text-[11px] font-semibold uppercase tracking-wider text-text-tertiary mb-1.5';
 const isJob = (p: Preset) => p.kind !== 'scholarship';
+
+const SCHOLARSHIP_TEMPLATES: Array<{ value: string; label: string }> = [
+    { value: 'scholarship', label: 'Scholarship / academic interview (recommended)' },
+    { value: 'looking-for-work', label: 'Job interview (looking for work)' },
+    { value: 'technical-interview', label: 'Technical interview' },
+    { value: 'general', label: 'General' },
+];
 
 const ActiveBadge = () => (
     <span className="inline-flex items-center gap-1 text-[11px] font-bold text-accent-primary bg-accent-primary/10 border border-accent-primary/20 rounded-full px-2 py-0.5">
@@ -152,7 +162,8 @@ export function InterviewProfilesPanel({ tab, onTabChange, onApplied }: {
     const openEditor = async (p: Preset) => {
         setCreating(null);
         setDraft({
-            id: p.id, kind: p.kind, name: p.name, modeId: p.modeId,
+            id: p.id, kind: p.kind, name: p.name, originalName: p.name, modeId: p.modeId,
+            templateType: modeOf(p)?.templateType ?? 'scholarship',
             customContext: modeOf(p)?.customContext ?? '',
             customNotes: p.customNotes, sttLanguage: p.sttLanguage,
             sttLanguageInterviewer: p.sttLanguageInterviewer, aiResponseLanguage: p.aiResponseLanguage,
@@ -166,7 +177,7 @@ export function InterviewProfilesPanel({ tab, onTabChange, onApplied }: {
         setCreating(null);
         setFiles([]);
         setDraft({
-            kind: 'company', name: '', modeId: generalModeId, customContext: '',
+            kind: 'company', name: '', originalName: '', modeId: generalModeId, templateType: 'general', customContext: '',
             customNotes: current?.customNotes ?? '',
             sttLanguage: current?.sttLanguage ?? 'vietnamese',
             sttLanguageInterviewer: current?.sttLanguageInterviewer ?? '',
@@ -186,7 +197,8 @@ export function InterviewProfilesPanel({ tab, onTabChange, onApplied }: {
             const m = await api?.modesGetAll?.();
             const mode = m?.find(x => x.id === res.preset!.modeId);
             setDraft({
-                id: res.preset.id, kind: 'scholarship', name: res.preset.name, modeId: res.preset.modeId,
+                id: res.preset.id, kind: 'scholarship', name: res.preset.name, originalName: res.preset.name, modeId: res.preset.modeId,
+                templateType: mode?.templateType ?? 'scholarship',
                 customContext: mode?.customContext ?? '', customNotes: res.preset.customNotes,
                 sttLanguage: res.preset.sttLanguage, sttLanguageInterviewer: res.preset.sttLanguageInterviewer,
                 aiResponseLanguage: res.preset.aiResponseLanguage, keyterms: res.preset.sttKeyterms.join(', '),
@@ -207,7 +219,11 @@ export function InterviewProfilesPanel({ tab, onTabChange, onApplied }: {
         try {
             const scholarship = draft.kind === 'scholarship';
             if (scholarship && draft.modeId) {
-                const r = await api?.modesUpdate?.(draft.modeId, { name, customContext: draft.customContext });
+                // Keep a Mode's own name (e.g. "MEXT – JAIST Interview"); rename it along
+                // only when it was named after the profile.
+                const currentModeName = modes.find(m => m.id === draft.modeId)?.name;
+                const modeName = currentModeName && currentModeName !== draft.originalName ? currentModeName : name;
+                const r = await api?.modesUpdate?.(draft.modeId, { name: modeName, templateType: draft.templateType, customContext: draft.customContext });
                 if (r && !r.success) { flash('error', r.error || 'Could not save the instructions.'); return; }
             }
             const res = await api?.interviewPresetsSave?.({
@@ -332,6 +348,17 @@ export function InterviewProfilesPanel({ tab, onTabChange, onApplied }: {
 
             {draft.kind === 'scholarship' ? (
                 <>
+                    <div>
+                        <label className={labelCls}>Base template</label>
+                        <select className={fieldCls} value={draft.templateType} onChange={e => setDraft({ ...draft, templateType: e.target.value })}>
+                            {SCHOLARSHIP_TEMPLATES.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
+                            {!SCHOLARSHIP_TEMPLATES.some(t => t.value === draft.templateType) && <option value={draft.templateType}>{draft.templateType}</option>}
+                        </select>
+                        {draft.templateType !== 'scholarship' && (
+                            <p className="text-[11px] text-amber-400 mt-1.5">This template is written for {draft.templateType === 'looking-for-work' ? 'job interviews (role, company, salary)' : 'another kind of conversation'}. "Scholarship / academic interview" fits a professor panel better.</p>
+                        )}
+                    </div>
+
                     <Section icon={ScrollText} title="How to answer" hint="Who is asking, voice, length and honesty rules. This is the profile's highest-priority instruction.">
                         <textarea
                             className={`${fieldCls} min-h-[220px] resize-y font-mono text-[12px] leading-relaxed`}

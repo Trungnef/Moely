@@ -33,6 +33,7 @@ export interface InterviewPreset {
     sttKeyterms: string[];
     createdAt: string;
     updatedAt: string;
+    lastAppliedAt?: string;       // picks the profile a Mode switch applies (profileForMode)
 }
 
 export interface PresetLiveHooks {
@@ -125,6 +126,7 @@ export class InterviewPresetManager {
             sttKeyterms: Array.from(new Set((p.sttKeyterms || []).map(t => String(t).trim()).filter(Boolean))).slice(0, MAX_KEYTERMS),
             createdAt: p.createdAt || now,
             updatedAt: p.updatedAt || now,
+            ...(p.lastAppliedAt ? { lastAppliedAt: p.lastAppliedAt } : {}),
         };
     }
 
@@ -181,7 +183,7 @@ export class InterviewPresetManager {
 
         let modeName = clean;
         for (let n = 2; modes.getModes().some(m => m.name === modeName); n++) modeName = `${clean} (${n})`;
-        const mode = modes.createMode({ name: modeName, templateType: sourceMode?.templateType ?? 'looking-for-work' });
+        const mode = modes.createMode({ name: modeName, templateType: sourceMode?.templateType ?? 'scholarship' });
         modes.updateMode(mode.id, { customContext: sourceMode ? sourceMode.customContext : SCHOLARSHIP_STARTER_INSTRUCTIONS });
         if (sourceMode) {
             for (const f of modes.getReferenceFiles(sourceMode.id)) {
@@ -200,6 +202,22 @@ export class InterviewPresetManager {
             aiResponseLanguage: source?.aiResponseLanguage ?? 'English',
             sttKeyterms: source?.sttKeyterms ?? [],
         });
+    }
+
+    /**
+     * The profile that owns a Mode — the most recently used one when several share it
+     * (job profiles all use General). Switching to a Mode goes through it, so its
+     * notes, resume/JD setting and languages come along instead of the last profile's.
+     */
+    public profileForMode(modeId: string): InterviewPreset | null {
+        const owners = this.list().filter(p => p.modeId === modeId);
+        if (owners.length === 0) return null;
+        return owners.slice().sort((a, b) => (b.lastAppliedAt || '').localeCompare(a.lastAppliedAt || ''))[0];
+    }
+
+    /** No profile in use (a Mode without a profile was chosen, or none). */
+    public clearActive(): void {
+        this.db().deleteAppState(ACTIVE_KEY);
     }
 
     /**
@@ -252,6 +270,7 @@ export class InterviewPresetManager {
         this.hooks.setSttKeyterms?.(preset.sttKeyterms);
 
         this.db().setAppState(ACTIVE_KEY, preset.id);
+        this.persist(this.list().map(p => p.id === preset.id ? { ...p, lastAppliedAt: new Date().toISOString() } : p));
         this.hooks.onApplied?.(preset);
         console.log(`[InterviewPresets] Applied "${preset.name}" (mode=${active?.name ?? 'none'}, profile=${preset.useProfile ? 'on' : 'off'}, stt=${preset.sttLanguage}/${preset.sttLanguageInterviewer || 'same'}, answer=${preset.aiResponseLanguage})`);
         return preset;

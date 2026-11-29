@@ -399,13 +399,39 @@ export function ProfileIntelligenceSettings({ onClose }: { onClose: () => void }
     const [semanticError, setSemanticError] = useState('');
     // Job (General + CV/JD) or Scholarship profiles; opens on the kind in use.
     const [profileTab, setProfileTab] = useState<ProfileTab>('job');
+    // The job profile whose notes the Custom Context card edits: the one in use, else the
+    // most recently used job profile. Null = no job profile, the card edits the global notes.
+    const [jobNotesTarget, setJobNotesTarget] = useState<{ id: string; name: string; active: boolean } | null>(null);
+    const jobNotesTargetRef = useRef<{ id: string; name: string; active: boolean } | null>(null);
+
+    const loadJobNotes = useCallback(async () => {
+        const res = await window.electronAPI?.interviewPresetsList?.();
+        const jobs = (res?.presets || []).filter(p => p.kind !== 'scholarship');
+        const active = jobs.find(p => p.id === res?.activeId);
+        const recent = jobs.slice().sort((a: any, b: any) => (b.lastAppliedAt || '').localeCompare(a.lastAppliedAt || ''))[0];
+        const target = active ?? recent ?? null;
+        const next = target ? { id: target.id, name: target.name, active: !!active } : null;
+        jobNotesTargetRef.current = next;
+        setJobNotesTarget(next);
+        let content = '';
+        if (target && !active) {
+            content = target.customNotes;
+        } else {
+            const notes: any = await window.electronAPI?.profileGetNotes?.();
+            if (notes?.success) content = notes.content ?? notes.notes ?? '';
+        }
+        setCustomNotes(content);
+        customNotesRef.current = content;
+        lastSavedCustomNotesRef.current = content;
+    }, []);
 
     useEffect(() => {
         window.electronAPI?.interviewPresetsList?.().then((res) => {
             const active = res?.presets.find(p => p.id === res.activeId);
             if (active?.kind === 'scholarship') setProfileTab('scholarship');
         }).catch(() => { });
-    }, []);
+        loadJobNotes().catch(() => { });
+    }, [loadJobNotes]);
 
     useEffect(() => {
         // Proactively load career intelligence state
@@ -423,15 +449,6 @@ export function ProfileIntelligenceSettings({ onClose }: { onClose: () => void }
                 if (res?.success && res.state) setNegotiationScript(res.state);
             }).catch(() => { });
         });
-        window.electronAPI?.profileGetNotes?.().then((res: any) => {
-            if (res?.success) {
-                const content = res.content ?? res.notes ?? '';
-                setCustomNotes(content);
-                customNotesRef.current = content;
-                lastSavedCustomNotesRef.current = content;
-            }
-        }).catch(() => { });
-        
         // Tavily key check
         window.electronAPI?.getStoredCredentials?.().then((creds: any) => {
             if (creds && creds.hasTavilyKey) {
@@ -448,7 +465,12 @@ export function ProfileIntelligenceSettings({ onClose }: { onClose: () => void }
         }
         if (next === lastSavedCustomNotesRef.current) return;
 
-        const result = await window.electronAPI?.profileSaveNotes?.(next);
+        // Notes belong to the job profile; they reach the live answers (global notes)
+        // only while that profile is in use.
+        const target = jobNotesTargetRef.current;
+        let result: { success: boolean } | undefined = { success: true };
+        if (target) result = await window.electronAPI?.interviewPresetsSave?.({ id: target.id, customNotes: next });
+        if (result?.success && (!target || target.active)) result = await window.electronAPI?.profileSaveNotes?.(next);
         if (result?.success) {
             lastSavedCustomNotesRef.current = next;
             setCustomNotesSaved(true);
@@ -462,25 +484,17 @@ export function ProfileIntelligenceSettings({ onClose }: { onClose: () => void }
                 clearTimeout(customNotesDebounceRef.current);
                 customNotesDebounceRef.current = null;
             }
-            const pending = customNotesRef.current;
-            if (pending !== lastSavedCustomNotesRef.current) {
-                window.electronAPI?.profileSaveNotes?.(pending).catch(() => { });
+            if (customNotesRef.current !== lastSavedCustomNotesRef.current) {
+                saveCustomNotesNow().catch(() => { });
             }
         };
-    }, []);
+    }, [saveCustomNotesNow]);
 
     // A preset may toggle the Persona Engine and replace the custom notes.
     const refreshAfterPreset = useCallback(() => {
         window.electronAPI?.profileGetStatus?.().then((s: any) => { if (s) setProfileStatus(s); }).catch(() => { });
-        window.electronAPI?.profileGetNotes?.().then((res: any) => {
-            if (res?.success) {
-                const content = res.content ?? res.notes ?? '';
-                setCustomNotes(content);
-                customNotesRef.current = content;
-                lastSavedCustomNotesRef.current = content;
-            }
-        }).catch(() => { });
-    }, []);
+        loadJobNotes().catch(() => { });
+    }, [loadJobNotes]);
 
     const handleRemoveTavilyKey = async () => {
         if (!confirm('Are you sure you want to remove your Tavily API key?')) return;
@@ -956,7 +970,7 @@ export function ProfileIntelligenceSettings({ onClose }: { onClose: () => void }
                                                     </div>
                                                     <div className="flex-1 min-w-0">
                                                         <div className="flex items-center gap-2">
-                                                            <h4 className="text-sm font-bold text-text-primary">Custom Context</h4>
+                                                            <h4 className="text-sm font-bold text-text-primary">Custom Context{jobNotesTarget ? ` · ${jobNotesTarget.name}` : ''}</h4>
                                                             {customNotesSaved && (
                                                                 <span className="text-[9px] font-bold text-emerald-500 px-1.5 py-0.5 bg-emerald-500/10 rounded-full border border-emerald-500/20 uppercase tracking-wide flex items-center gap-1">
                                                                     <Check size={8} /> Saved
@@ -964,7 +978,11 @@ export function ProfileIntelligenceSettings({ onClose }: { onClose: () => void }
                                                             )}
                                                         </div>
                                                         <p className="text-[11px] text-text-secondary mt-0.5">
-                                                            Add any context the AI should know about you — saved across all sessions.
+                                                            {!jobNotesTarget
+                                                                ? 'Add any context the AI should know about you — saved across all sessions.'
+                                                                : jobNotesTarget.active
+                                                                    ? 'Notes of the job profile in use — answers use them now.'
+                                                                    : 'Notes of this job profile — used when you switch to it. A scholarship profile is in use now, with its own notes.'}
                                                         </p>
                                                     </div>
                                                 </div>
@@ -991,7 +1009,7 @@ export function ProfileIntelligenceSettings({ onClose }: { onClose: () => void }
                                                     />
                                                     <div className="flex items-center justify-between px-0.5">
                                                         <p className="text-[10px] text-text-tertiary">
-                                                            Auto-saved · Works with all modes and providers
+                                                            Auto-saved
                                                         </p>
                                                         <span className={`text-[10px] tabular-nums ${customNotes.length > 3600 ? 'text-amber-500' : 'text-text-tertiary'}`}>
                                                             {customNotes.length}/4000

@@ -2,6 +2,7 @@ import { DatabaseManager } from '../db/DatabaseManager';
 import {
     MODE_GENERAL_PROMPT,
     MODE_LOOKING_FOR_WORK_PROMPT,
+    MODE_SCHOLARSHIP_PROMPT,
     MODE_SALES_PROMPT,
     MODE_RECRUITING_PROMPT,
     MODE_TEAM_MEET_PROMPT,
@@ -14,6 +15,7 @@ import {
 export type ModeTemplateType =
     | 'general'
     | 'looking-for-work'
+    | 'scholarship'
     | 'sales'
     | 'recruiting'
     | 'team-meet'
@@ -56,6 +58,7 @@ export const MODE_TEMPLATES: Array<{
     { type: 'recruiting',           label: 'Recruiting',           description: 'Evaluate candidates with structured interview insights.' },
     { type: 'team-meet',            label: 'Team Meet',            description: 'Track action items and key decisions from meetings.' },
     { type: 'looking-for-work',     label: 'Looking for work',     description: 'Answer interview questions with confidence and clarity.' },
+    { type: 'scholarship',          label: 'Scholarship interview', description: 'Academic panel interviews for scholarships and graduate admission.' },
     { type: 'technical-interview',  label: 'Technical Interview',  description: 'Whiteboard-style coding and system design support.' },
     { type: 'lecture',              label: 'Lecture',              description: 'Capture key concepts and content from lectures.' },
 ];
@@ -73,6 +76,13 @@ export const TEMPLATE_NOTE_SECTIONS: Record<ModeTemplateType, Array<{ title: str
         { title: 'Questions and responses', description: 'All questions asked to me during the interview and answers that gave.' },
         { title: 'Areas to improve',       description: 'What I could have done better during the interview.' },
         { title: 'Role details',           description: 'Anything discussed about the position, salary expectations, etc.' },
+    ],
+    scholarship: [
+        { title: 'Overview',                description: 'Who was on the panel and how the interview was structured.' },
+        { title: 'Questions and responses', description: 'Every question the panel asked and the answer I gave.' },
+        { title: 'Research discussion',     description: 'Feedback, doubts and suggestions about my research plan.' },
+        { title: 'Areas to improve',        description: 'What I could have answered better.' },
+        { title: 'Follow-up actions',       description: 'Documents to send, next steps and dates mentioned.' },
     ],
     sales: [
         { title: 'Action Items',         description: 'All action items that were said I would do after the meeting.' },
@@ -117,6 +127,7 @@ const TEMPLATE_SYSTEM_PROMPTS: Record<ModeTemplateType, string> = {
     'technical-interview': MODE_TECHNICAL_INTERVIEW_PROMPT,
 
     'looking-for-work': MODE_LOOKING_FOR_WORK_PROMPT,
+    scholarship: MODE_SCHOLARSHIP_PROMPT,
     sales: MODE_SALES_PROMPT,
     recruiting: MODE_RECRUITING_PROMPT,
     'team-meet': MODE_TEAM_MEET_PROMPT,

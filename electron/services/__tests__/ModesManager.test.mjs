@@ -19,6 +19,7 @@ const EXPECTED_MODE_TYPES = [
   'recruiting',
   'team-meet',
   'looking-for-work',
+  'scholarship',
   'technical-interview',
   'lecture',
 ];
@@ -122,9 +123,9 @@ beforeEach(() => {
   installDb(makeDb());
 });
 
-test('MODE_TEMPLATES enumerates exactly the seven production modes in UI order', () => {
+test('MODE_TEMPLATES enumerates exactly the eight production modes in UI order', () => {
   assert.deepEqual(MODE_TEMPLATES.map(mode => mode.type), EXPECTED_MODE_TYPES);
-  assert.equal(new Set(MODE_TEMPLATES.map(mode => mode.type)).size, 7);
+  assert.equal(new Set(MODE_TEMPLATES.map(mode => mode.type)).size, EXPECTED_MODE_TYPES.length);
   for (const mode of MODE_TEMPLATES) {
     assert.equal(typeof mode.label, 'string');
     assert.ok(mode.label.length > 0);

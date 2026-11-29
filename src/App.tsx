@@ -419,7 +419,7 @@ const App: React.FC = () => {
                         }}
                         className="w-[820px] h-[600px] max-w-[95vw] max-h-[90vh] rounded-2xl overflow-hidden border border-white/10 bg-[#141414]"
                       >
-                        <ModesSettings onClose={() => setIsModesOpen(false)} isPremium={true} isLoaded={true} isTrialActive={false} onOpenNativelyAPI={() => openSettingsExclusive('natively-api')} />
+                        <ModesSettings onClose={() => setIsModesOpen(false)} isPremium={true} isLoaded={true} isTrialActive={false} onOpenNativelyAPI={() => openSettingsExclusive('natively-api')} onOpenProfile={() => openProfileExclusive()} />
                       </motion.div>
                     </motion.div>
                   )}

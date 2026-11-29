@@ -3551,7 +3551,19 @@ export function initializeIpcHandlers(appState: AppState): void {
   safeHandle("modes:set-active", async (_, id: string | null) => {
     try {
       const { ModesManager } = require('./services/ModesManager');
+      // A Mode that belongs to an interview profile switches the whole profile (notes,
+      // resume/JD on or off, languages, key terms). Switching only the Mode left the
+      // previous profile's notes and Profile setting in place — e.g. General with the
+      // scholarship notes and no CV/JD.
+      const { InterviewPresetManager } = require('./services/InterviewPresetManager');
+      const presets = InterviewPresetManager.getInstance();
+      const owner = id ? presets.profileForMode(id) : null;
+      if (owner) {
+        presets.apply(owner.id);
+        return { success: true, profile: { id: owner.id, name: owner.name } };
+      }
       ModesManager.getInstance().setActiveMode(id);
+      presets.clearActive();
       // Broadcast mode change to all windows so indicators update immediately
       const activeName = id ? (ModesManager.getInstance().getActiveMode()?.name ?? null) : null;
       BrowserWindow.getAllWindows().forEach(win => {

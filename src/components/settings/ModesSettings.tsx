@@ -1,5 +1,21 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Check, FileText, Plus, RefreshCw, Trash2, Upload, X } from 'lucide-react';
+import { ArrowUpRight, Briefcase, Check, FileText, GraduationCap, Layers, Plus, RefreshCw, Trash2, Upload, X } from 'lucide-react';
+
+type ProfileRow = { id: string; name: string; kind: 'company' | 'scholarship' | 'other'; modeId: string | null };
+
+const GENERAL_MODE_ID = 'mode_general_default';
+
+const TEMPLATE_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: 'general', label: 'General — any meeting' },
+  { value: 'looking-for-work', label: 'Job interview (looking for work)' },
+  { value: 'scholarship', label: 'Scholarship / academic interview' },
+  { value: 'technical-interview', label: 'Technical interview' },
+  { value: 'sales', label: 'Sales' },
+  { value: 'recruiting', label: 'Recruiting (you interview)' },
+  { value: 'team-meet', label: 'Team meeting' },
+  { value: 'lecture', label: 'Lecture' },
+];
+const templateLabel = (t: string) => TEMPLATE_OPTIONS.find(o => o.value === t)?.label.split(' — ')[0] ?? t;
 
 type ModeRow = {
   id: string;
@@ -25,10 +41,13 @@ type ModesSettingsProps = {
   isLoaded?: boolean;
   isTrialActive?: boolean;
   onOpenNativelyAPI?: () => void;
+  onOpenProfile?: () => void;
 };
 
-export default function ModesSettings({ onClose }: ModesSettingsProps) {
+export default function ModesSettings({ onClose, onOpenProfile }: ModesSettingsProps) {
   const [modes, setModes] = useState<ModeRow[]>([]);
+  const [profiles, setProfiles] = useState<ProfileRow[]>([]);
+  const [notice, setNotice] = useState('');
   const [activeId, setActiveId] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [refs, setRefs] = useState<RefFile[]>([]);
@@ -55,9 +74,13 @@ export default function ModesSettings({ onClose }: ModesSettingsProps) {
     setLoading(true);
     setError('');
     try {
-      const rows = (await window.electronAPI?.modesGetAll?.()) || [];
-      const normalized = rows.map(normalizeMode);
+      const [rows, presetRes] = await Promise.all([
+        window.electronAPI?.modesGetAll?.(),
+        window.electronAPI?.interviewPresetsList?.(),
+      ]);
+      const normalized = (rows || []).map(normalizeMode);
       setModes(normalized);
+      setProfiles((presetRes?.presets || []).map(p => ({ id: p.id, name: p.name, kind: p.kind, modeId: p.modeId })));
       const active = normalized.find((mode) => mode.isActive) || (await window.electronAPI?.modesGetActive?.());
       const nextActiveId = active?.id || null;
       setActiveId(nextActiveId);
@@ -123,10 +146,22 @@ export default function ModesSettings({ onClose }: ModesSettingsProps) {
     }
   };
 
+  // Profiles that use a mode: job profiles share General, each scholarship has its own.
+  const ownersOf = (modeId: string) => profiles.filter(p => p.modeId === modeId);
+  const groupOf = (mode: ModeRow): 'job' | 'scholarship' | 'other' => {
+    const owners = ownersOf(mode.id);
+    if (owners.some(p => p.kind === 'scholarship')) return 'scholarship';
+    if (owners.length > 0 || mode.id === GENERAL_MODE_ID) return 'job';
+    return 'other';
+  };
+  const isBuiltInGeneral = (mode: ModeRow | null) => !!mode && mode.id === GENERAL_MODE_ID;
+
   const activateMode = async (id: string | null) => {
     const result = await window.electronAPI?.modesSetActive?.(id);
     if (result?.success) {
       setActiveId(id);
+      setNotice(result.profile ? `Switched to the "${result.profile.name}" profile (its notes, languages and key terms came along).` : '');
+      if (result.profile) setTimeout(() => setNotice(''), 4000);
       await loadModes();
     } else {
       setError(result?.error || 'Failed to activate mode');
@@ -134,7 +169,23 @@ export default function ModesSettings({ onClose }: ModesSettingsProps) {
   };
 
   const deleteMode = async () => {
-    if (!selectedMode || selectedMode.id === 'general') return;
+    if (!selectedMode || isBuiltInGeneral(selectedMode)) return;
+    const owners = ownersOf(selectedMode.id);
+    const scholarshipOwner = owners.find(p => p.kind === 'scholarship');
+    // A scholarship profile's mode is deleted together with the profile, so no profile
+    // is left pointing at a missing mode.
+    if (scholarshipOwner) {
+      if (!confirm(`Delete the scholarship profile "${scholarshipOwner.name}" with its instructions and documents?`)) return;
+      const res = await window.electronAPI?.interviewPresetsDeleteProfile?.(scholarshipOwner.id);
+      if (!res?.success) { setError(res?.error || 'Failed to delete profile'); return; }
+      setSelectedId(null);
+      await loadModes();
+      return;
+    }
+    if (owners.length > 0) {
+      setError(`"${selectedMode.name}" is used by ${owners.map(p => `"${p.name}"`).join(', ')}. Delete or change those profiles in Profile Intelligence first.`);
+      return;
+    }
     if (!confirm(`Delete "${selectedMode.name}"?`)) return;
     const result = await window.electronAPI?.modesDelete?.(selectedMode.id);
     if (result?.success) {
@@ -162,7 +213,7 @@ export default function ModesSettings({ onClose }: ModesSettingsProps) {
       <div className="h-16 shrink-0 border-b border-border-subtle px-5 flex items-center justify-between bg-bg-surface/70">
         <div>
           <h2 className="text-[15px] font-semibold tracking-tight">Modes</h2>
-          <p className="text-[11px] text-text-tertiary mt-0.5">Prompt presets, reference files, and custom context</p>
+          <p className="text-[11px] text-text-tertiary mt-0.5">How the AI answers: instructions and reference files. Interview profiles pick a mode for you.</p>
         </div>
         <button onClick={onClose} className="w-8 h-8 rounded-lg flex items-center justify-center text-text-tertiary hover:text-text-primary hover:bg-bg-input" aria-label="Close">
           <X size={16} />
@@ -177,33 +228,78 @@ export default function ModesSettings({ onClose }: ModesSettingsProps) {
           <button onClick={() => activateMode(null)} className="h-8 rounded-lg text-xs text-text-secondary hover:text-text-primary hover:bg-bg-input flex items-center justify-center gap-2">
             <X size={13} /> Clear Active
           </button>
-          <div className="overflow-y-auto min-h-0 flex-1 space-y-1 pt-2">
+          <div className="overflow-y-auto min-h-0 flex-1 pt-2 space-y-3">
             {loading ? (
               <div className="text-xs text-text-tertiary flex items-center gap-2 px-2 py-3"><RefreshCw size={13} className="animate-spin" /> Loading modes</div>
-            ) : modes.map((mode) => (
-              <button
-                key={mode.id}
-                onClick={() => setSelectedId(mode.id)}
-                className={`w-full text-left rounded-lg px-3 py-2 border transition-colors ${selectedMode?.id === mode.id ? 'bg-bg-item-active border-border-muted' : 'border-transparent hover:bg-bg-input'}`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold truncate">{mode.name}</span>
-                  {activeId === mode.id && <Check size={13} className="text-emerald-400 shrink-0" />}
+            ) : ([
+              { key: 'job', title: 'Job interview', icon: Briefcase },
+              { key: 'scholarship', title: 'Scholarship', icon: GraduationCap },
+              { key: 'other', title: 'Other modes', icon: Layers },
+            ] as const).map(group => {
+              const items = modes.filter(m => groupOf(m) === group.key);
+              if (items.length === 0) return null;
+              const GroupIcon = group.icon;
+              return (
+                <div key={group.key} className="space-y-1">
+                  <div className="flex items-center gap-1.5 px-2 text-[10px] uppercase tracking-wide font-semibold text-text-tertiary">
+                    <GroupIcon size={11} /> {group.title}
+                  </div>
+                  {items.map((mode) => {
+                    const owners = ownersOf(mode.id);
+                    return (
+                      <button
+                        key={mode.id}
+                        onClick={() => setSelectedId(mode.id)}
+                        className={`w-full text-left rounded-lg px-3 py-2 border transition-colors ${selectedMode?.id === mode.id ? 'bg-bg-item-active border-border-muted' : 'border-transparent hover:bg-bg-input'}`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold truncate">{mode.name}</span>
+                          {activeId === mode.id && <Check size={13} className="text-emerald-400 shrink-0" />}
+                        </div>
+                        <div className="text-[10px] text-text-tertiary mt-1 truncate">
+                          {owners.length > 0 ? `Profile: ${owners.map(p => p.name).join(', ')}` : templateLabel(mode.templateType || 'general')} · {mode.referenceFileCount || 0} files
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
-                <div className="text-[10px] text-text-tertiary mt-1 truncate">
-                  {mode.templateType || 'general'} · {mode.referenceFileCount || 0} refs
-                </div>
-              </button>
-            ))}
+              );
+            })}
           </div>
         </aside>
 
         <main className="flex-1 min-w-0 overflow-y-auto p-5">
           {error && <div className="mb-3 rounded-lg border border-red-500/20 bg-red-500/10 px-3 py-2 text-xs text-red-400">{error}</div>}
+          {notice && <div className="mb-3 rounded-lg border border-emerald-500/20 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-400">{notice}</div>}
           {!selectedMode ? (
             <div className="h-full flex items-center justify-center text-sm text-text-tertiary">Create or select a mode.</div>
           ) : (
             <div className="max-w-2xl space-y-4">
+              {(() => {
+                const owners = ownersOf(selectedMode.id);
+                if (owners.length === 0) return null;
+                const scholarship = owners.some(p => p.kind === 'scholarship');
+                return (
+                  <div className="rounded-lg border border-accent-primary/25 bg-accent-primary/5 px-4 py-3 flex items-start justify-between gap-3">
+                    <div className="text-xs leading-relaxed">
+                      <div className="font-semibold text-text-primary flex items-center gap-1.5">
+                        {scholarship ? <GraduationCap size={13} /> : <Briefcase size={13} />}
+                        Used by {owners.length === 1 ? 'the profile' : 'the profiles'} {owners.map(p => `"${p.name}"`).join(', ')}
+                      </div>
+                      <div className="text-text-secondary mt-0.5">
+                        {scholarship
+                          ? 'Instructions and files here are that scholarship profile’s. Using this mode switches the whole profile.'
+                          : 'Job profiles answer with this mode plus the CV & JD in Profile Intelligence. Using it switches to your job profile.'}
+                      </div>
+                    </div>
+                    {onOpenProfile && (
+                      <button onClick={onOpenProfile} className="shrink-0 h-8 px-3 rounded-lg border border-border-subtle text-text-secondary hover:text-text-primary hover:bg-bg-main text-xs font-medium flex items-center gap-1">
+                        Manage profile <ArrowUpRight size={12} />
+                      </button>
+                    )}
+                  </div>
+                );
+              })()}
               <div className="rounded-lg border border-border-subtle bg-bg-input p-4 space-y-3">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   <label className="space-y-1.5">
@@ -213,24 +309,28 @@ export default function ModesSettings({ onClose }: ModesSettingsProps) {
                   <label className="space-y-1.5">
                     <span className="text-[10px] uppercase tracking-wide text-text-tertiary font-semibold">Template</span>
                     <select value={templateType} onChange={(e) => setTemplateType(e.target.value)} className="w-full rounded-lg border border-border-subtle bg-bg-main px-3 py-2 text-xs outline-none focus:border-accent-primary/60">
-                      {['general', 'sales', 'recruiting', 'team-meet', 'looking-for-work', 'technical-interview', 'lecture'].map((template) => (
-                        <option key={template} value={template}>{template}</option>
+                      {TEMPLATE_OPTIONS.map((t) => (
+                        <option key={t.value} value={t.value}>{t.label}</option>
                       ))}
                     </select>
                   </label>
                 </div>
                 <label className="space-y-1.5 block">
-                  <span className="text-[10px] uppercase tracking-wide text-text-tertiary font-semibold">Custom Context</span>
+                  <span className="text-[10px] uppercase tracking-wide text-text-tertiary font-semibold">Instructions (custom context, highest priority)</span>
                   <textarea value={customContext} onChange={(e) => setCustomContext(e.target.value)} rows={7} className="w-full rounded-lg border border-border-subtle bg-bg-main px-3 py-2 text-xs leading-relaxed outline-none resize-none focus:border-accent-primary/60" />
                 </label>
                 <div className="flex items-center gap-2 justify-end">
-                  {selectedMode.id !== 'general' && (
+                  {!isBuiltInGeneral(selectedMode) && (
                     <button onClick={deleteMode} className="h-8 px-3 rounded-lg border border-red-500/20 text-red-400 hover:bg-red-500/10 text-xs font-medium flex items-center gap-1.5">
                       <Trash2 size={13} /> Delete
                     </button>
                   )}
-                  <button onClick={() => activateMode(selectedMode.id)} className="h-8 px-3 rounded-lg border border-border-subtle text-text-secondary hover:text-text-primary hover:bg-bg-main text-xs font-medium">
-                    Set Active
+                  <button
+                    onClick={() => activateMode(selectedMode.id)}
+                    disabled={activeId === selectedMode.id}
+                    className="h-8 px-3 rounded-lg border border-border-subtle text-text-secondary hover:text-text-primary hover:bg-bg-main text-xs font-medium disabled:opacity-50 disabled:cursor-default"
+                  >
+                    {activeId === selectedMode.id ? 'In use' : ownersOf(selectedMode.id).length > 0 ? 'Use profile' : 'Set Active'}
                   </button>
                   <button onClick={saveMode} disabled={saving} className="h-8 px-3 rounded-lg bg-accent-primary text-white text-xs font-semibold disabled:opacity-60">
                     {saving ? 'Saving...' : 'Save'}

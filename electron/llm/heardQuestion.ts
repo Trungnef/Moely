@@ -177,6 +177,7 @@ const HEARD_SPEAKER_BY_MODE: Readonly<Record<string, { speaker: string; user: st
     recruiting: { speaker: 'the candidate', user: 'the recruiter (interviewer) you are helping' },
     sales: { speaker: 'the prospect', user: 'the seller you are helping' },
     'looking-for-work': { speaker: 'the interviewer', user: 'the candidate you are answering for' },
+    scholarship: { speaker: 'a professor on the interview panel', user: 'the candidate you are answering for' },
     'technical-interview': { speaker: 'the interviewer', user: 'the candidate you are answering for' },
     'team-meet': { speaker: 'a colleague in the meeting', user: 'the user you are answering for' },
     lecture: { speaker: 'the lecturer', user: 'the student you are helping' },
