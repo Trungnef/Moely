@@ -17,6 +17,7 @@ import { DatabaseManager } from '../db/DatabaseManager';
 import { CredentialsManager } from './CredentialsManager';
 import { SettingsManager } from './SettingsManager';
 import { ModesManager } from './ModesManager';
+import { PersonaEngine } from './PersonaEngine';
 
 export type InterviewPresetKind = 'company' | 'scholarship' | 'other';
 
@@ -34,6 +35,8 @@ export interface InterviewPreset {
     createdAt: string;
     updatedAt: string;
     lastAppliedAt?: string;       // picks the profile a Mode switch applies (profileForMode)
+    /** Job profiles: their own CV, JD and what was derived from them (PersonaEngine.exportState). */
+    persona?: Record<string, string | null>;
 }
 
 export interface PresetLiveHooks {
@@ -127,6 +130,7 @@ export class InterviewPresetManager {
             createdAt: p.createdAt || now,
             updatedAt: p.updatedAt || now,
             ...(p.lastAppliedAt ? { lastAppliedAt: p.lastAppliedAt } : {}),
+            ...(p.persona && typeof p.persona === 'object' ? { persona: p.persona } : {}),
         };
     }
 
@@ -266,6 +270,55 @@ export class InterviewPresetManager {
         if (changed) this.persist(next);
     }
 
+    /**
+     * Save the CV / JD material now in effect into the job profile in use. Called before
+     * switching away and after every CV / JD / research change in Profile Intelligence.
+     */
+    public snapshotActiveJobPersona(): void {
+        const activeId = this.getActiveId();
+        const active = activeId ? this.list().find(p => p.id === activeId) : undefined;
+        if (!active || active.kind === 'scholarship') return;
+        const persona = PersonaEngine.getInstance().exportState();
+        this.persist(this.list().map(p => p.id === active.id ? { ...p, persona } : p));
+    }
+
+    /**
+     * Put a job profile's own CV / JD in effect. A profile saved before profiles kept
+     * their own material adopts the one in effect now.
+     */
+    private loadJobPersona(id: string): void {
+        const preset = this.list().find(p => p.id === id);
+        if (!preset) return;
+        const engine = PersonaEngine.getInstance();
+        if (preset.persona) engine.importState(preset.persona);
+        else this.persist(this.list().map(p => p.id === id ? { ...p, persona: engine.exportState() } : p));
+    }
+
+    /**
+     * New job profile on the General mode. copyFromId: start with that profile's CV / JD
+     * (then replace what differs, e.g. the JD); null: start empty and upload a CV and JD.
+     */
+    public createJob(input: Partial<InterviewPreset>, copyFromId: string | null): InterviewPreset {
+        const name = (input.name || '').trim();
+        if (!name) throw new Error('Give the job profile a name.');
+        if (this.list().some(p => p.name.toLowerCase() === name.toLowerCase())) throw new Error(`A profile named "${name}" already exists.`);
+        this.snapshotActiveJobPersona();
+        const source = copyFromId ? this.list().find(p => p.id === copyFromId) : undefined;
+        if (copyFromId && !source) throw new Error('The profile to copy from was not found.');
+        const persona = source ? (source.persona ?? PersonaEngine.getInstance().exportState()) : {};
+        const modes = ModesManager.getInstance().getModes();
+        const generalId = modes.find(m => m.id === GENERAL_MODE_ID)?.id ?? modes.find(m => m.templateType === 'general')?.id ?? null;
+        return this.save({
+            ...input,
+            id: undefined,
+            name,
+            kind: input.kind === 'other' ? 'other' : 'company',
+            modeId: generalId,
+            useProfile: true,
+            persona,
+        });
+    }
+
     /** No profile in use (a Mode without a profile was chosen, or none). */
     public clearActive(): void {
         this.db().deleteAppState(ACTIVE_KEY);
@@ -293,8 +346,10 @@ export class InterviewPresetManager {
 
     /** Apply a preset: persist every setting, then push it into the running app. */
     public apply(id: string): InterviewPreset {
-        const preset = this.list().find(p => p.id === id);
-        if (!preset) throw new Error('Preset not found');
+        if (!this.list().some(p => p.id === id)) throw new Error('Preset not found');
+        // Keep the CV / JD of the job profile being left (uploads since it was applied).
+        this.snapshotActiveJobPersona();
+        const preset = this.list().find(p => p.id === id)!;
 
         const modes = ModesManager.getInstance();
         const modeExists = preset.modeId ? modes.getModes().some(m => m.id === preset.modeId) : false;
@@ -322,6 +377,7 @@ export class InterviewPresetManager {
 
         this.db().setAppState(ACTIVE_KEY, preset.id);
         this.persist(this.list().map(p => p.id === preset.id ? { ...p, lastAppliedAt: new Date().toISOString() } : p));
+        if (preset.kind !== 'scholarship') this.loadJobPersona(preset.id);
         this.hooks.onApplied?.(preset);
         console.log(`[InterviewPresets] Applied "${preset.name}" (mode=${active?.name ?? 'none'}, profile=${preset.useProfile ? 'on' : 'off'}, stt=${preset.sttLanguage}/${preset.sttLanguageInterviewer || 'same'}, answer=${preset.aiResponseLanguage})`);
         return preset;

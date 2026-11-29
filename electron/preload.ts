@@ -382,6 +382,7 @@ interface ElectronAPI {
   interviewPresetsApply: (id: string) => Promise<{ success: boolean; preset?: { id: string; name: string; kind: 'company' | 'scholarship' | 'other'; modeId: string | null; useProfile: boolean; customNotes: string; sttLanguage: string; sttLanguageInterviewer: string; aiResponseLanguage: string; sttKeyterms: string[]; createdAt: string; updatedAt: string }; error?: string }>;
   interviewPresetsCreateScholarship: (name: string, fromPresetId?: string | null) => Promise<{ success: boolean; preset?: { id: string; name: string; kind: 'company' | 'scholarship' | 'other'; modeId: string | null; useProfile: boolean; customNotes: string; sttLanguage: string; sttLanguageInterviewer: string; aiResponseLanguage: string; sttKeyterms: string[]; createdAt: string; updatedAt: string }; error?: string }>;
   interviewPresetsDeleteProfile: (id: string) => Promise<{ success: boolean; deletedModeId?: string | null; error?: string }>;
+  interviewPresetsCreateJob: (input: any, copyFromId: string | null) => Promise<{ success: boolean; preset?: any; error?: string }>;
   onInterviewPresetApplied: (callback: (data: { id: string; name: string }) => void) => () => void;
   modesSetActive: (id: string | null) => Promise<{ success: boolean; profile?: { id: string; name: string }; error?: string }>;
   modesGetReferenceFiles: (modeId: string) => Promise<Array<{ id: string; modeId: string; fileName: string; content: string; createdAt: string }>>;
@@ -1385,6 +1386,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   interviewPresetsApply: (id: string) => ipcRenderer.invoke('interview-presets:apply', id),
   interviewPresetsCreateScholarship: (name: string, fromPresetId?: string | null) => ipcRenderer.invoke('interview-presets:create-scholarship', name, fromPresetId),
   interviewPresetsDeleteProfile: (id: string) => ipcRenderer.invoke('interview-presets:delete-profile', id),
+  interviewPresetsCreateJob: (input: any, copyFromId: string | null) => ipcRenderer.invoke('interview-presets:create-job', input, copyFromId),
   onInterviewPresetApplied: (callback: (data: { id: string; name: string }) => void) => {
     const subscription = (_: any, data: { id: string; name: string }) => callback(data);
     ipcRenderer.on('interview-preset-applied', subscription);

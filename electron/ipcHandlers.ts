@@ -3136,10 +3136,19 @@ export function initializeIpcHandlers(appState: AppState): void {
   // Profile Engine IPC Handlers
   // ==========================================
 
+  // The job profile in use owns its CV / JD material: save it after every change here.
+  const keepInJobProfile = <T>(result: T): T => {
+    try {
+      const { InterviewPresetManager } = require('./services/InterviewPresetManager');
+      InterviewPresetManager.getInstance().snapshotActiveJobPersona();
+    } catch (e) { console.warn('[IPC] job profile snapshot failed:', e); }
+    return result;
+  };
+
   safeHandle("profile:upload-resume", async (_, filePath: string) => {
     try {
       console.log(`[IPC] profile:upload-resume called with: ${filePath}`);
-      return await CareerIntelligenceEngine.getInstance().uploadResume(filePath);
+      return keepInJobProfile(await CareerIntelligenceEngine.getInstance().uploadResume(filePath));
     } catch (error: any) {
       console.error('[IPC] profile:upload-resume error:', error);
       return { success: false, error: error.message };
@@ -3166,7 +3175,7 @@ export function initializeIpcHandlers(appState: AppState): void {
 
   safeHandle("profile:delete", async () => {
     try {
-      return await CareerIntelligenceEngine.getInstance().deleteResume();
+      return keepInJobProfile(await CareerIntelligenceEngine.getInstance().deleteResume());
     } catch (error: any) {
       return { success: false, error: error.message };
     }
@@ -3206,7 +3215,7 @@ export function initializeIpcHandlers(appState: AppState): void {
   safeHandle("profile:upload-jd", async (_, filePath: string) => {
     try {
       console.log(`[IPC] profile:upload-jd called with: ${filePath}`);
-      return await CareerIntelligenceEngine.getInstance().uploadJobDescription(filePath);
+      return keepInJobProfile(await CareerIntelligenceEngine.getInstance().uploadJobDescription(filePath));
     } catch (error: any) {
       console.error('[IPC] profile:upload-jd error:', error);
       return { success: false, error: error.message };
@@ -3215,7 +3224,7 @@ export function initializeIpcHandlers(appState: AppState): void {
 
   safeHandle("profile:delete-jd", async () => {
     try {
-      return await CareerIntelligenceEngine.getInstance().deleteJobDescription();
+      return keepInJobProfile(await CareerIntelligenceEngine.getInstance().deleteJobDescription());
     } catch (error: any) {
       return { success: false, error: error.message };
     }
@@ -3223,7 +3232,7 @@ export function initializeIpcHandlers(appState: AppState): void {
 
   safeHandle("profile:research-company", async (_, companyName: string) => {
     try {
-      return await CareerIntelligenceEngine.getInstance().researchCompany(companyName);
+      return keepInJobProfile(await CareerIntelligenceEngine.getInstance().researchCompany(companyName));
     } catch (error: any) {
       console.error('[IPC] profile:research-company error:', error);
       return { success: false, error: error.message };
@@ -3232,7 +3241,7 @@ export function initializeIpcHandlers(appState: AppState): void {
 
   safeHandle("profile:generate-negotiation", async (_, force: boolean = false) => {
     try {
-      return await CareerIntelligenceEngine.getInstance().analyzeSalary(force);
+      return keepInJobProfile(await CareerIntelligenceEngine.getInstance().analyzeSalary(force));
     } catch (error: any) {
       console.error('[IPC] profile:generate-negotiation error:', error);
       return { success: false, error: error.message };
@@ -3249,7 +3258,7 @@ export function initializeIpcHandlers(appState: AppState): void {
 
   safeHandle("profile:reset-negotiation", async () => {
     try {
-      return CareerIntelligenceEngine.getInstance().resetNegotiation();
+      return keepInJobProfile(CareerIntelligenceEngine.getInstance().resetNegotiation());
     } catch (error: any) {
       return { success: false, error: error.message };
     }
@@ -3551,6 +3560,15 @@ export function initializeIpcHandlers(appState: AppState): void {
     try {
       const { InterviewPresetManager } = require('./services/InterviewPresetManager');
       return { success: true, preset: InterviewPresetManager.getInstance().createScholarship(name, fromPresetId) };
+    } catch (e: any) {
+      return { success: false, error: e.message };
+    }
+  });
+
+  safeHandle("interview-presets:create-job", async (_, input: any, copyFromId: string | null) => {
+    try {
+      const { InterviewPresetManager } = require('./services/InterviewPresetManager');
+      return { success: true, preset: InterviewPresetManager.getInstance().createJob(input || {}, copyFromId ?? null) };
     } catch (e: any) {
       return { success: false, error: e.message };
     }

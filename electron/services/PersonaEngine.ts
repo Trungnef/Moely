@@ -118,6 +118,17 @@ const APP_STATE_KEYS = {
     companyDossier: 'persona:company_dossier',
 } as const;
 
+// What a job profile owns (exportState / importState): everything but Profile Mode.
+const PERSONA_STATE_KEYS: readonly string[] = [
+    APP_STATE_KEYS.resume,
+    APP_STATE_KEYS.resumeId,
+    APP_STATE_KEYS.jd,
+    APP_STATE_KEYS.jdId,
+    APP_STATE_KEYS.profile,
+    APP_STATE_KEYS.negotiation,
+    APP_STATE_KEYS.companyDossier,
+];
+
 const STOP_WORDS = new Set([
     'the', 'and', 'for', 'with', 'that', 'this', 'from', 'you', 'your', 'are', 'was', 'were', 'have', 'has', 'had',
     'will', 'can', 'into', 'about', 'over', 'through', 'using', 'use', 'used', 'our', 'their', 'they', 'them', 'but',
@@ -191,6 +202,44 @@ export class PersonaEngine {
             return { success: true };
         } catch (error: any) {
             return { success: false, error: error?.message ?? 'Failed to ingest job description.' };
+        }
+    }
+
+    /**
+     * The CV / JD material one job profile owns: the stored documents and everything
+     * derived from them (parsed profile, company research, negotiation script).
+     * Profile Mode (on/off) is not part of it; the interview profile sets that.
+     */
+    public exportState(): Record<string, string | null> {
+        const state: Record<string, string | null> = {};
+        for (const key of PERSONA_STATE_KEYS) state[key] = this.db.getAppState(key) ?? null;
+        return state;
+    }
+
+    /**
+     * Load a job profile's CV / JD material (see exportState). The searchable resume
+     * nodes are rebuilt from the saved parsed profile without an LLM call; only a
+     * profile saved without one is re-parsed in the background.
+     */
+    public importState(state: Record<string, string | null>): void {
+        for (const key of PERSONA_STATE_KEYS) {
+            const value = state[key];
+            if (typeof value === 'string' && value) this.db.setAppState(key, value);
+            else this.db.deleteAppState(key);
+        }
+        const profileRaw = state[APP_STATE_KEYS.profile];
+        if (profileRaw) {
+            try {
+                this.storeProfileNodes(JSON.parse(profileRaw) as PersonaProfile);
+                return;
+            } catch (e) {
+                console.warn('[PersonaEngine] Saved profile unreadable, re-parsing:', (e as Error)?.message);
+            }
+        }
+        if (state[APP_STATE_KEYS.resume]) {
+            this.refreshProfileFromStored().catch(e => console.warn('[PersonaEngine] Re-parse failed:', e?.message));
+        } else {
+            this.clearResumeNodes();
         }
     }
 

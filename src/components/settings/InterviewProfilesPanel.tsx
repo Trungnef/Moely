@@ -21,6 +21,7 @@ interface Preset {
     createdAt: string;
     updatedAt: string;
     lastAppliedAt?: string;
+    persona?: Record<string, string | null>;
 }
 
 interface ModeInfo { id: string; name: string; templateType: string; customContext: string; referenceFileCount: number }
@@ -33,6 +34,8 @@ interface Draft {
     name: string;
     /** The profile name when the editor opened: the Mode is renamed along only if it matched. */
     originalName: string;
+    /** New job profile: copy the CV / JD of this profile ('' = start empty). */
+    copyFrom?: string;
     modeId: string | null;
     templateType: string;
     customContext: string;
@@ -54,6 +57,21 @@ const isJob = (p: Preset) => p.kind !== 'scholarship';
 const kindOf = (p: Preset): ProfileTab => (isJob(p) ? 'job' : 'scholarship');
 /** Most recently used first (never used last, in list order). */
 const byRecent = (a: Preset, b: Preset) => (b.lastAppliedAt || '').localeCompare(a.lastAppliedAt || '');
+
+/** File name of a stored CV / JD (PersonaEngine keeps {filePath, content} JSON). */
+const docName = (raw: string | null | undefined): string | null => {
+    if (!raw) return null;
+    try {
+        const doc = JSON.parse(raw) as { filePath?: string };
+        return doc.filePath ? doc.filePath.split(/[\\/]/).pop() || 'file' : 'pasted text';
+    } catch { return null; }
+};
+const jobDocs = (p: Preset): string => {
+    if (!p.persona) return 'CV & JD: the ones on this page';
+    const cv = docName(p.persona['persona:resume']);
+    const jd = docName(p.persona['persona:jd']);
+    return `CV: ${cv ?? 'none'} · JD: ${jd ?? 'none'}`;
+};
 
 const SCHOLARSHIP_TEMPLATES: Array<{ value: string; label: string }> = [
     { value: 'scholarship', label: 'Scholarship / academic interview (recommended)' },
@@ -205,7 +223,7 @@ export function InterviewProfilesPanel({ tab, onTabChange, onApplied }: {
         setCreating(null);
         setFiles([]);
         setDraft({
-            kind: 'company', name: '', originalName: '', modeId: generalModeId, templateType: 'general', customContext: '',
+            kind: 'company', name: '', originalName: '', copyFrom: (presets.filter(isJob).find(p => p.id === activeId) ?? presets.filter(isJob).sort(byRecent)[0])?.id ?? '', modeId: generalModeId, templateType: 'general', customContext: '',
             customNotes: current?.customNotes ?? '',
             sttLanguage: current?.sttLanguage ?? 'vietnamese',
             sttLanguageInterviewer: current?.sttLanguageInterviewer ?? '',
@@ -247,6 +265,23 @@ export function InterviewProfilesPanel({ tab, onTabChange, onApplied }: {
         setBusy('save');
         try {
             const scholarship = draft.kind === 'scholarship';
+            if (!scholarship && !draft.id) {
+                const created = await api?.interviewPresetsCreateJob?.({
+                    name,
+                    kind: draft.kind,
+                    customNotes: draft.customNotes,
+                    sttLanguage: draft.sttLanguage,
+                    sttLanguageInterviewer: draft.sttLanguageInterviewer,
+                    aiResponseLanguage: draft.aiResponseLanguage,
+                    sttKeyterms: draft.keyterms.split(/[,\n]/).map(t => t.trim()).filter(Boolean),
+                }, draft.copyFrom || null);
+                if (!created?.success || !created.preset) { flash('error', created?.error || 'Could not create the job profile.'); return; }
+                setDraft(null);
+                await apply(created.preset as Preset);
+                await reload();
+                flash('ok', `"${created.preset.name}" is in use. ${draft.copyFrom ? 'Replace its JD (or CV) below.' : 'Upload its CV and JD below.'}`);
+                return;
+            }
             if (scholarship && draft.modeId) {
                 // Keep a Mode's own name (e.g. "MEXT – JAIST Interview"); rename it along
                 // only when it was named after the profile.
@@ -433,9 +468,20 @@ export function InterviewProfilesPanel({ tab, onTabChange, onApplied }: {
                     </Section>
                 </>
             ) : (
-                <p className="text-[12px] text-text-secondary bg-bg-input border border-border-subtle rounded-xl px-3 py-2">
-                    Job profiles answer with the <span className="text-text-primary font-semibold">General</span> mode and the CV, job description and company research further down this page. Change those once, and every job profile uses them.
-                </p>
+                <div className="space-y-3">
+                    {!draft.id && (
+                        <div>
+                            <label className={labelCls}>Start with</label>
+                            <select className={fieldCls} value={draft.copyFrom ?? ''} onChange={e => setDraft({ ...draft, copyFrom: e.target.value })}>
+                                {jobProfiles.map(p => <option key={p.id} value={p.id}>Copy the CV & JD of {p.name}</option>)}
+                                <option value="">Empty: upload a new CV and JD</option>
+                            </select>
+                        </div>
+                    )}
+                    <p className="text-[12px] text-text-secondary bg-bg-input border border-border-subtle rounded-xl px-3 py-2">
+                        Each job profile answers with the <span className="text-text-primary font-semibold">General</span> mode and keeps its <span className="text-text-primary font-semibold">own CV, job description, company research and notes</span>. They are edited further down this page while the profile is in use{draft.id && draft.id !== activeId ? ' — use this profile first to change them' : ''}.
+                    </p>
+                </div>
             )}
 
             <Section icon={Languages} title="Speech & language">{languageFields}</Section>
@@ -545,7 +591,7 @@ export function InterviewProfilesPanel({ tab, onTabChange, onApplied }: {
                                 <div className="min-w-0">
                                     <div className="text-[13px] font-bold text-text-primary truncate">{p.name}</div>
                                     <div className="text-[11px] text-text-tertiary truncate">
-                                        {p.useProfile ? 'CV & JD on' : 'CV & JD off'} · interviewer {sttLabel(p.sttLanguageInterviewer || p.sttLanguage)} · answers {answerLabel(p.aiResponseLanguage)}
+                                        {jobDocs(p)} · answers {answerLabel(p.aiResponseLanguage)}
                                     </div>
                                 </div>
                             </div>
@@ -559,7 +605,7 @@ export function InterviewProfilesPanel({ tab, onTabChange, onApplied }: {
                     <button onClick={newJobProfile} className="flex items-center gap-1.5 text-[12px] font-semibold text-text-primary bg-bg-input border border-border-subtle rounded-full px-3 py-1.5 hover:bg-bg-surface transition-colors">
                         <Plus size={13} /> New job profile
                     </button>
-                    <p className="text-[11px] text-text-tertiary px-1 pt-1">The CV, job description, company research and notes below are shared by every job profile.</p>
+                    <p className="text-[11px] text-text-tertiary px-1 pt-1">Each job profile keeps its own CV, JD, company research and notes: pick a profile, then change them below. Replacing the CV or JD below saves it to the profile in use.</p>
                 </div>
             ) : (
                 <div className="space-y-3">

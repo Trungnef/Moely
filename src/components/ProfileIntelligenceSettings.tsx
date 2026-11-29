@@ -425,6 +425,25 @@ export function ProfileIntelligenceSettings({ onClose }: { onClose: () => void }
         lastSavedCustomNotesRef.current = content;
     }, []);
 
+    // CV, JD, parsed profile, company research and negotiation of the job profile in use.
+    // Fields that are missing are cleared: another job profile may have none.
+    const loadCareerState = useCallback(() => {
+        window.electronAPI?.profileState?.().then((state: any) => {
+            if (state?.status) setProfileStatus(state.status);
+            setProfileData(state?.profile ?? null);
+            setNegotiationScript(state?.negotiation ?? null);
+            setCompanyDossier(state?.companyDossier ?? null);
+            setResumeMeta(state?.resume ?? null);
+            setJdMeta(state?.jobDescription ?? null);
+        }).catch(() => {
+            window.electronAPI?.profileGetStatus?.().then(setProfileStatus).catch(() => { });
+            window.electronAPI?.profileGetProfile?.().then((data: any) => setProfileData(data)).catch(() => { });
+            window.electronAPI?.profileGetNegotiationState?.().then((res: any) => {
+                if (res?.success && res.state) setNegotiationScript(res.state);
+            }).catch(() => { });
+        });
+    }, []);
+
     useEffect(() => {
         window.electronAPI?.interviewPresetsList?.().then((res) => {
             const active = res?.presets.find(p => p.id === res.activeId);
@@ -435,20 +454,7 @@ export function ProfileIntelligenceSettings({ onClose }: { onClose: () => void }
 
     useEffect(() => {
         // Proactively load career intelligence state
-        window.electronAPI?.profileState?.().then((state: any) => {
-            if (state?.status) setProfileStatus(state.status);
-            if (state?.profile) setProfileData(state.profile);
-            if (state?.negotiation) setNegotiationScript(state.negotiation);
-            if (state?.companyDossier) setCompanyDossier(state.companyDossier);
-            if (state?.resume) setResumeMeta(state.resume);
-            if (state?.jobDescription) setJdMeta(state.jobDescription);
-        }).catch(() => {
-            window.electronAPI?.profileGetStatus?.().then(setProfileStatus).catch(() => { });
-            window.electronAPI?.profileGetProfile?.().then((data: any) => setProfileData(data)).catch(() => { });
-            window.electronAPI?.profileGetNegotiationState?.().then((res: any) => {
-                if (res?.success && res.state) setNegotiationScript(res.state);
-            }).catch(() => { });
-        });
+        loadCareerState();
         // Tavily key check
         window.electronAPI?.getStoredCredentials?.().then((creds: any) => {
             if (creds && creds.hasTavilyKey) {
@@ -491,10 +497,11 @@ export function ProfileIntelligenceSettings({ onClose }: { onClose: () => void }
     }, [saveCustomNotesNow]);
 
     // A preset may toggle the Persona Engine and replace the custom notes.
+    // A job profile also brings its own CV / JD material.
     const refreshAfterPreset = useCallback(() => {
-        window.electronAPI?.profileGetStatus?.().then((s: any) => { if (s) setProfileStatus(s); }).catch(() => { });
+        loadCareerState();
         loadJobNotes().catch(() => { });
-    }, [loadJobNotes]);
+    }, [loadJobNotes, loadCareerState]);
 
     const handleRemoveTavilyKey = async () => {
         if (!confirm('Are you sure you want to remove your Tavily API key?')) return;
@@ -560,8 +567,14 @@ export function ProfileIntelligenceSettings({ onClose }: { onClose: () => void }
                             <InterviewProfilesPanel tab={profileTab} onTabChange={setProfileTab} onApplied={refreshAfterPreset} />
                         </BezelCard>
 
-                        {/* Job-only material: shared by every job profile */}
+                        {/* Job-only material: the CV / JD of the job profile in use */}
                         {profileTab === 'job' && (<>
+                        {jobNotesTarget?.active && (
+                            <div className="flex items-center gap-2 text-[12px] text-text-secondary bg-bg-input/60 border border-border-subtle rounded-xl px-3.5 py-2.5">
+                                <Briefcase size={13} className="text-text-tertiary shrink-0" />
+                                <span>Below: the CV, JD, company research and notes of <span className="font-semibold text-text-primary">{jobNotesTarget.name}</span>. Changes are saved to this profile.</span>
+                            </div>
+                        )}
                         <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.15, ...spring }} className="mb-4 pt-2">
                             <h3 className="text-lg font-bold text-text-primary tracking-tight">Professional Identity</h3>
                             <p className="text-[13px] text-text-secondary mt-1">
