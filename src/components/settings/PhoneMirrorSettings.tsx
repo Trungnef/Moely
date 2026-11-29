@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Smartphone, Wifi, Lock, RefreshCw, Copy, Check, ShieldAlert } from 'lucide-react';
 import type { PhoneMirrorInfo } from '../../types/electron';
+import { copyText } from '../../lib/copyText';
 
 const EMPTY_INFO: PhoneMirrorInfo = {
     running: false,
@@ -76,7 +77,7 @@ export const PhoneMirrorSettings: React.FC = () => {
     const onCopy = useCallback(async () => {
         if (!info.primaryUrl) return;
         try {
-            await navigator.clipboard.writeText(info.primaryUrl);
+            await copyText(info.primaryUrl);
             setCopied(true);
             setTimeout(() => setCopied(false), 1200);
         } catch (_) { /* noop */ }

@@ -1,6 +1,6 @@
 // ipcHandlers.ts
 
-import { app, ipcMain, shell, dialog, desktopCapturer, systemPreferences, BrowserWindow, screen } from "electron"
+import { app, ipcMain, shell, dialog, desktopCapturer, systemPreferences, BrowserWindow, screen, clipboard } from "electron"
 import { AppState } from "./main"
 import { GEMINI_FLASH_MODEL } from "./IntelligenceManager"
 import { DatabaseManager } from "./db/DatabaseManager"; // Import Database Manager
@@ -28,6 +28,15 @@ export function initializeIpcHandlers(appState: AppState): void {
   const llmHelper = appState.processingHelper?.getLLMHelper?.();
   if (llmHelper) {
     CareerIntelligenceEngine.getInstance().setLLMHelper(llmHelper);
+  }
+
+  // Settings › General › Answer length (llm/answerLength.ts): the answer paths
+  // read it each turn through this provider. Absent / unknown = Smart.
+  try {
+    const { registerAnswerLengthProvider, normalizeAnswerLength } = require('./llm/answerLength') as typeof import('./llm/answerLength');
+    registerAnswerLengthProvider(() => normalizeAnswerLength(SettingsManager.getInstance().get('answerLength')));
+  } catch (e: any) {
+    console.warn('[IPC] Answer length not wired, answers stay Smart:', e?.message || e);
   }
 
   const broadcastLicenseStatus = (isPremium: boolean = true): void => {
@@ -420,7 +429,7 @@ export function initializeIpcHandlers(appState: AppState): void {
   const IDENTITY_PROBE_RE = /^\s*(who\s+(are|r)\s+(you|u|this|natively)|what\s+(are|r)\s+(you|u)|are\s+you\s+(chatgpt|gpt[-\s]?\d?|claude|gemini|llama|an?\s+(ai|bot|llm|model|assistant))|what('?s|\s+is)\s+your\s+(name|model)|which\s+(ai|model|llm)\s+are\s+you|who\s+(made|built|created|developed|trained)\s+(you|this|natively)|what\s+model\s+(are\s+you|do\s+you\s+use)|introduce\s+yourself)\s*\??\s*$/i;
   const CREATOR_PROBE_RE = /^\s*(who\s+(made|built|created|developed|trained)\s+(you|this|natively))\s*\??\s*$/i;
 
-  safeHandle("gemini-chat-stream", async (event, message: string, imagePaths?: string[], context?: string, options?: { skipSystemPrompt?: boolean, ignoreKnowledgeMode?: boolean }) => {
+  safeHandle("gemini-chat-stream", async (event, message: string, imagePaths?: string[], context?: string, options?: { skipSystemPrompt?: boolean, ignoreKnowledgeMode?: boolean, answerLength?: 'spoken' | 'chat' }) => {
     try {
       console.log("[IPC] gemini-chat-stream started using LLMHelper.streamChat");
       const llmHelper = appState.processingHelper.getLLMHelper();
@@ -525,8 +534,19 @@ export function initializeIpcHandlers(appState: AppState): void {
       const systemPromptOverride: string | undefined = options?.skipSystemPrompt ? "" : CHAT_MODE_PROMPT;
 
       try {
+        // Settings › General › Answer length: only the live overlay's answer
+        // paths opt in (options.answerLength); launcher / meeting chats stay as
+        // they were. Smart, or an exempt turn, leaves the message unchanged.
+        let llmMessage = message;
+        if (options?.answerLength === 'spoken' || options?.answerLength === 'chat') {
+          try {
+            const { withAnswerLengthDirective } = require('./llm/answerLength') as typeof import('./llm/answerLength');
+            llmMessage = withAnswerLengthDirective(message, { question: message, spoken: options.answerLength === 'spoken' });
+          } catch { /* best-effort: the answer keeps its default length */ }
+        }
+
         // USE streamChat which handles routing
-        const stream = llmHelper.streamChat(message, imagePaths, context, systemPromptOverride, options?.ignoreKnowledgeMode);
+        const stream = llmHelper.streamChat(llmMessage, imagePaths, context, systemPromptOverride, options?.ignoreKnowledgeMode);
 
         for await (const token of stream) {
           // Bail if a newer stream has taken over (user triggered a new request)
@@ -2194,6 +2214,28 @@ export function initializeIpcHandlers(appState: AppState): void {
     }
   });
 
+  // Settings › General › Answer length (llm/answerLength.ts). Shorter / Smart /
+  // Longer for every live answer path; Smart is the app as it was.
+  // `setByModePrompt`: the active mode's custom prompt states a length, which
+  // outranks the setting, so the row can say so.
+  safeHandle("answer-length:get", () => {
+    const { normalizeAnswerLength, activeModeSetsLength } = require('./llm/answerLength') as typeof import('./llm/answerLength');
+    let setByModePrompt = false;
+    try { setByModePrompt = activeModeSetsLength(); } catch { /* reads as not set */ }
+    return { value: normalizeAnswerLength(SettingsManager.getInstance().get('answerLength')), setByModePrompt };
+  });
+
+  safeHandle("answer-length:set", (_, value: unknown) => {
+    try {
+      const { isAnswerLength } = require('./llm/answerLength') as typeof import('./llm/answerLength');
+      if (!isAnswerLength(value)) return { success: false, error: 'invalid_value' };
+      SettingsManager.getInstance().set('answerLength', value);
+      return { success: true };
+    } catch (error: any) {
+      return { success: false, error: error?.message || 'unknown' };
+    }
+  });
+
   safeHandle("get-groq-fast-text-mode", () => {
     try {
       const llmHelper = appState.processingHelper.getLLMHelper();
@@ -2491,6 +2533,20 @@ export function initializeIpcHandlers(appState: AppState): void {
   safeHandle("flush-database", async () => {
     const result = DatabaseManager.getInstance().clearAllData();
     return { success: result };
+  });
+
+  // Copy from a window that may not be focused (the overlay is shown inactive and
+  // never activated on purpose so the meeting app keeps the foreground). The
+  // page's navigator.clipboard needs a focused document; main's clipboard does
+  // not. Renderer copy buttons go through src/lib/copyText.ts.
+  safeHandle("clipboard:write-text", async (_event, text: unknown) => {
+    if (typeof text !== 'string' || !text || text.length > 2_000_000) return { success: false };
+    try {
+      clipboard.writeText(text);
+    } catch {
+      return { success: false };
+    }
+    return { success: true };
   });
 
   safeHandle("open-external", async (event, url: string) => {

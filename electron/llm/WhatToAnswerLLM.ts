@@ -5,6 +5,7 @@ import { estimateTokens } from "./modelCapabilities";
 import { TemporalContext } from "./TemporalContextBuilder";
 import { IntentResult } from "./IntentClassifier";
 import { buildCurrentTurnBlock } from "./heardQuestion";
+import { withAnswerLengthDirective } from "./answerLength";
 
 // Dynamically imported to avoid circular dependency at module load time
 type ModesManagerType = {
@@ -146,7 +147,9 @@ ${sessionDigest.trim().slice(0, 3000)}
                 modeType: activeModeType,
             }) : '';
 
-            const fullMessage = [extraContext, enrichedTranscript, currentTurnBlock].filter(Boolean).join('\n\n');
+            const baseMessage = [extraContext, enrichedTranscript, currentTurnBlock].filter(Boolean).join('\n\n');
+            // Settings › General › Answer length: Smart (default) adds nothing.
+            const fullMessage = withAnswerLengthDirective(baseMessage, { question: currentTurnQuestion || question, intent: intentResult?.intent, spoken: true });
 
             // ── Step 4: Resolve the system prompt (base + active mode suffix) ─
             // UNIVERSAL_WHAT_TO_ANSWER_PROMPT carries CORE_IDENTITY + EXECUTION_CONTRACT

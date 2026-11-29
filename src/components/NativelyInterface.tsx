@@ -56,6 +56,8 @@ import { getOverlayAppearance, OVERLAY_OPACITY_DEFAULT, getGlassOverlayAppearanc
 import type { MeetingInterfaceTheme } from '../lib/meetingInterfaceTheme';
 import GlassEffectLayer from './ui/GlassEffectLayer';
 import { getCodexCliModelDisplayName } from '../utils/modelUtils';
+import { copyText } from '../lib/copyText';
+import { createPendingScreenshots } from '../lib/pendingScreenshots';
 
 interface Message {
     id: string;
@@ -361,6 +363,10 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     // handleWhatToSay() can access it even in React 18 concurrent mode (where
     // a plain setTimeout(0) may fire before setAttachedContext flushes).
     const pendingCaptureRef = useRef<{ path: string; preview: string } | null>(null);
+    // Screenshots still being captured when the user sends: the send waits for
+    // them (capped) and takes them along instead of dropping them into the tray
+    // for the next question (src/lib/pendingScreenshots.ts, upstream 3eef9657).
+    const pendingShotsRef = useRef(createPendingScreenshots<{ path: string; preview: string }>());
 
     // Latent Context State (Screenshots attached but not sent)
     const [attachedContext, setAttachedContext] = useState<Array<{ path: string, preview: string }>>([]);
@@ -1446,7 +1452,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     // (memoized below) receives this as a prop; without a stable identity its
     // memo comparator would never match and the bailout would not fire.
     const handleCopy = useCallback((text: string) => {
-        navigator.clipboard.writeText(text);
+        copyText(text).catch(err => console.error('Copy failed:', err));
         analytics.trackCopyAnswer();
         // Optional: Trigger a small toast or state change for visual feedback
     }, []);
@@ -1463,6 +1469,17 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         let currentAttachments = attachedContext;
         if (pending && !currentAttachments.some(s => s.path === pending.path)) {
             currentAttachments = [...currentAttachments, pending].slice(-5);
+        }
+        // A screenshot still being captured (shortcut, then Ctrl/Cmd+Enter at
+        // once) is waited for and sent with this answer, not the next one.
+        if (pendingShotsRef.current.inFlight()) {
+            setAttachedContext([]);
+            const late = await pendingShotsRef.current.settle();
+            for (const shot of late) {
+                if (!currentAttachments.some(s => s.path === shot.path)) {
+                    currentAttachments = [...currentAttachments, shot].slice(-5);
+                }
+            }
         }
 
         if (currentAttachments.length > 0) {
@@ -1877,7 +1894,7 @@ Provide only the answer, nothing else.`;
 
                 // Call Streaming API: message = question, context = instructions
                 requestStartTimeRef.current = Date.now();
-                await window.electronAPI.streamGeminiChat(question, currentAttachments.length > 0 ? currentAttachments.map(s => s.path) : undefined, prompt, { skipSystemPrompt: true });
+                await window.electronAPI.streamGeminiChat(question, currentAttachments.length > 0 ? currentAttachments.map(s => s.path) : undefined, prompt, { skipSystemPrompt: true, answerLength: 'spoken' });
 
             } catch (err) {
                 // Initial invocation failing (e.g. IPC error before stream starts)
@@ -1919,14 +1936,27 @@ Provide only the answer, nothing else.`;
     };
 
     const handleManualSubmit = async () => {
-        if (!inputValue.trim() && attachedContext.length === 0) return;
+        if (!inputValue.trim() && attachedContext.length === 0 && !pendingShotsRef.current.inFlight()) return;
 
         const userText = inputValue;
-        const currentAttachments = attachedContext;
+        let currentAttachments = attachedContext;
 
         // Clear inputs immediately
         setInputValue('');
         setAttachedContext([]);
+
+        // A screenshot still being captured (shortcut, then Enter at once) is
+        // waited for (capped) and sent with this question. Text typed during
+        // the wait stays in the box for the next one.
+        if (pendingShotsRef.current.inFlight()) {
+            const late = await pendingShotsRef.current.settle();
+            for (const shot of late) {
+                if (!currentAttachments.some(s => s.path === shot.path)) {
+                    currentAttachments = [...currentAttachments, shot].slice(-5);
+                }
+            }
+            if (!userText.trim() && currentAttachments.length === 0) return;
+        }
 
         // Seal any in-flight streaming rows from a previous turn before we
         // append the new user message + placeholder. Without this, the rAF
@@ -1985,7 +2015,8 @@ Provide only the answer, nothing else.`;
             await window.electronAPI.streamGeminiChat(
                 userText || 'Analyze this screenshot',
                 currentAttachments.length > 0 ? currentAttachments.map(s => s.path) : undefined,
-                conversationContext // Pass context so "answer this" works
+                conversationContext, // Pass context so "answer this" works
+                { answerLength: 'chat' } // Settings › General › Answer length
             );
         } catch (err) {
             setIsProcessing(false);
@@ -2441,9 +2472,9 @@ Provide only the answer, nothing else.`;
         },
         takeScreenshot: async () => {
             try {
-                const data = await window.electronAPI.takeScreenshot();
-                if (data && data.path) {
-                    handleScreenshotAttach(data as { path: string; preview: string });
+                const data = await pendingShotsRef.current.track(window.electronAPI.takeScreenshot() as Promise<{ path: string; preview: string }>);
+                if (data && data.path && !pendingShotsRef.current.claimed(data.path)) {
+                    handleScreenshotAttach(data);
                 }
             } catch (err) {
                 console.error("Error triggering screenshot:", err);
@@ -2451,9 +2482,11 @@ Provide only the answer, nothing else.`;
         },
         selectiveScreenshot: async () => {
             try {
-                const data = await window.electronAPI.takeSelectiveScreenshot();
-                if (data && !data.cancelled && data.path) {
-                    handleScreenshotAttach(data as { path: string; preview: string });
+                const data = await pendingShotsRef.current.track(
+                    window.electronAPI.takeSelectiveScreenshot().then(d => (d && !d.cancelled && d.path ? d as { path: string; preview: string } : null))
+                );
+                if (data && data.path && !pendingShotsRef.current.claimed(data.path)) {
+                    handleScreenshotAttach(data);
                 }
             } catch (err) {
                 console.error("Error triggering selective screenshot:", err);
@@ -2482,9 +2515,9 @@ Provide only the answer, nothing else.`;
         },
         takeScreenshot: async () => {
             try {
-                const data = await window.electronAPI.takeScreenshot();
-                if (data && data.path) {
-                    handleScreenshotAttach(data as { path: string; preview: string });
+                const data = await pendingShotsRef.current.track(window.electronAPI.takeScreenshot() as Promise<{ path: string; preview: string }>);
+                if (data && data.path && !pendingShotsRef.current.claimed(data.path)) {
+                    handleScreenshotAttach(data);
                 }
             } catch (err) {
                 console.error("Error triggering screenshot:", err);
@@ -2492,9 +2525,11 @@ Provide only the answer, nothing else.`;
         },
         selectiveScreenshot: async () => {
             try {
-                const data = await window.electronAPI.takeSelectiveScreenshot();
-                if (data && !data.cancelled && data.path) {
-                    handleScreenshotAttach(data as { path: string; preview: string });
+                const data = await pendingShotsRef.current.track(
+                    window.electronAPI.takeSelectiveScreenshot().then(d => (d && !d.cancelled && d.path ? d as { path: string; preview: string } : null))
+                );
+                if (data && data.path && !pendingShotsRef.current.claimed(data.path)) {
+                    handleScreenshotAttach(data);
                 }
             } catch (err) {
                 console.error("Error triggering selective screenshot:", err);
@@ -2992,7 +3027,7 @@ Provide only the answer, nothing else.`;
             `Timestamp: ${new Date().toISOString()}`,
         ].filter(Boolean).join('\n');
         try {
-            await navigator.clipboard.writeText(report);
+            await copyText(report);
         } catch {
             const ta = document.createElement('textarea');
             ta.value = report;

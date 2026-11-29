@@ -49,6 +49,8 @@ interface ElectronAPI {
 
   analyzeImageFile: (path: string) => Promise<void>
   quitApp: () => Promise<void>
+  /** Write the OS clipboard from main (works in an unfocused overlay). */
+  clipboardWriteText: (text: string) => Promise<{ success: boolean }>
 
   // LLM Model Management
   getCurrentLlmConfig: () => Promise<{ provider: "ollama" | "gemini"; model: string; isOllama: boolean }>
@@ -184,6 +186,9 @@ interface ElectronAPI {
 
   // Groq Fast Text Mode
   getAutoReplySettings: () => Promise<{ autoReplyOnFinal: boolean; speculativeAnswers: boolean }>
+  /** Settings › General › Answer length (electron/llm/answerLength.ts). */
+  getAnswerLength: () => Promise<{ value: 'shorter' | 'smart' | 'longer'; setByModePrompt: boolean }>
+  setAnswerLength: (value: 'shorter' | 'smart' | 'longer') => Promise<{ success: boolean; error?: string }>
   setAutoReplySettings: (patch: { autoReplyOnFinal?: boolean; speculativeAnswers?: boolean }) => Promise<{ success: boolean; autoReplyOnFinal?: boolean; speculativeAnswers?: boolean; error?: string }>
   getGroqFastTextMode: () => Promise<{ enabled: boolean }>
   setGroqFastTextMode: (enabled: boolean) => Promise<{ success: boolean; error?: string }>
@@ -234,7 +239,7 @@ interface ElectronAPI {
   onOverlayMousePassthroughChanged: (callback: (enabled: boolean) => void) => () => void
 
   // Streaming listeners
-  streamGeminiChat: (message: string, imagePaths?: string[], context?: string, options?: { skipSystemPrompt?: boolean, ignoreKnowledgeMode?: boolean }) => Promise<void>
+  streamGeminiChat: (message: string, imagePaths?: string[], context?: string, options?: { skipSystemPrompt?: boolean, ignoreKnowledgeMode?: boolean, answerLength?: 'spoken' | 'chat' }) => Promise<void>
   onGeminiStreamToken: (callback: (token: string) => void) => () => void
   onGeminiStreamDone: (callback: () => void) => () => void
   onGeminiStreamError: (callback: (error: string) => void) => () => void
@@ -547,6 +552,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
 
   analyzeImageFile: (path: string) => ipcRenderer.invoke("analyze-image-file", path),
   quitApp: () => ipcRenderer.invoke("quit-app"),
+  clipboardWriteText: (text: string) => ipcRenderer.invoke("clipboard:write-text", text),
   toggleWindow: () => ipcRenderer.invoke("toggle-window"),
   showWindow: (inactive?: boolean) => ipcRenderer.invoke("show-window", inactive),
   hideWindow: () => ipcRenderer.invoke("hide-window"),
@@ -978,7 +984,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
 
 
   // Streaming Chat
-  streamGeminiChat: (message: string, imagePaths?: string[], context?: string, options?: { skipSystemPrompt?: boolean, ignoreKnowledgeMode?: boolean }) => ipcRenderer.invoke("gemini-chat-stream", message, imagePaths, context, options),
+  streamGeminiChat: (message: string, imagePaths?: string[], context?: string, options?: { skipSystemPrompt?: boolean, ignoreKnowledgeMode?: boolean, answerLength?: 'spoken' | 'chat' }) => ipcRenderer.invoke("gemini-chat-stream", message, imagePaths, context, options),
 
   onGeminiStreamToken: (callback: (token: string) => void) => {
     const subscription = (_: any, token: string) => callback(token)
@@ -1017,6 +1023,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
 
   // Groq Fast Text Mode
   getAutoReplySettings: () => ipcRenderer.invoke('get-auto-reply-settings'),
+  getAnswerLength: () => ipcRenderer.invoke('answer-length:get'),
+  setAnswerLength: (value: 'shorter' | 'smart' | 'longer') => ipcRenderer.invoke('answer-length:set', value),
   setAutoReplySettings: (patch: { autoReplyOnFinal?: boolean; speculativeAnswers?: boolean }) => ipcRenderer.invoke('set-auto-reply-settings', patch),
   getGroqFastTextMode: () => ipcRenderer.invoke('get-groq-fast-text-mode'),
   setGroqFastTextMode: (enabled: boolean) => ipcRenderer.invoke('set-groq-fast-text-mode', enabled),

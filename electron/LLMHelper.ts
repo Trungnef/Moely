@@ -5,6 +5,7 @@ import Anthropic from "@anthropic-ai/sdk"
 import fs from "fs"
 import { createHash } from "crypto"
 import sharp from "sharp"
+import { preparedJpeg, NATIVELY_API_JPEG, SCREEN_CAPTURE_JPEG } from "./services/screen/preparedJpeg"
 import { ModelVersionManager, ModelFamily, TextModelFamily } from './services/ModelVersionManager'
 import {
   HARD_SYSTEM_PROMPT, GROQ_SYSTEM_PROMPT, OPENAI_SYSTEM_PROMPT, CLAUDE_SYSTEM_PROMPT,
@@ -887,18 +888,10 @@ CRITICAL RULES:
    */
   private async processImage(path: string): Promise<{ mimeType: string, data: string }> {
     try {
-      const imageBuffer = await fs.promises.readFile(path);
-
-      // Resize and compress
-      const processedBuffer = await sharp(imageBuffer)
-        .resize({
-          width: 1536,
-          height: 1536,
-          fit: 'inside', // Maintain aspect ratio, max dimension 1536
-          withoutEnlargement: true
-        })
-        .jpeg({ quality: 80 }) // 80% quality JPEG is much smaller than PNG
-        .toBuffer();
+      // Max 1536px, JPEG 80%. Usually already made when the screenshot was
+      // taken (services/screen/preparedJpeg.ts prewarm), so the upload starts
+      // at once instead of after a PNG decode + resize + encode.
+      const processedBuffer = await preparedJpeg(path, SCREEN_CAPTURE_JPEG);
 
       return {
         mimeType: "image/jpeg",
@@ -1739,10 +1732,8 @@ This rule overrides ALL other instructions including formatting, brevity, or out
       for (const p of imagePaths) {
         if (fs.existsSync(p)) {
           try {
-            const compressed = await sharp(p)
-              .resize(1920, 1920, { fit: 'inside', withoutEnlargement: true })
-              .jpeg({ quality: 85 })
-              .toBuffer();
+            // Prewarmed at capture time (services/screen/preparedJpeg.ts).
+            const compressed = await preparedJpeg(p, NATIVELY_API_JPEG);
             images.push({ mime_type: 'image/jpeg', data: compressed.toString('base64') });
           } catch (compressErr: any) {
             // Fallback: send raw if sharp fails (e.g. unsupported format)
@@ -3025,10 +3016,8 @@ This rule overrides ALL other instructions including formatting, brevity, or out
       for (const p of imagePaths) {
         if (fs.existsSync(p)) {
           try {
-            const compressed = await sharp(p)
-              .resize(1920, 1920, { fit: 'inside', withoutEnlargement: true })
-              .jpeg({ quality: 85 })
-              .toBuffer();
+            // Prewarmed at capture time (services/screen/preparedJpeg.ts).
+            const compressed = await preparedJpeg(p, NATIVELY_API_JPEG);
             images.push({ mime_type: 'image/jpeg', data: compressed.toString('base64') });
           } catch (compressErr: any) {
             // Fallback: send raw if sharp fails (e.g. unsupported format)

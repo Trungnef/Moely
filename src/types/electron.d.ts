@@ -42,6 +42,9 @@ export interface ElectronAPI {
 
   analyzeImageFile: (path: string) => Promise<void>
   quitApp: () => Promise<void>
+  /** Write the OS clipboard from main: navigator.clipboard needs a focused
+   *  document, which the overlay often is not (src/lib/copyText.ts). */
+  clipboardWriteText?: (text: string) => Promise<{ success: boolean }>
   toggleWindow: () => Promise<void>
   showWindow: (inactive?: boolean) => Promise<void>
   hideWindow: () => Promise<void>
@@ -224,7 +227,7 @@ export interface ElectronAPI {
   onSessionReset: (callback: () => void) => () => void;
 
   // Streaming listeners
-  streamGeminiChat: (message: string, imagePaths?: string[], context?: string, options?: { skipSystemPrompt?: boolean, ignoreKnowledgeMode?: boolean }) => Promise<void>
+  streamGeminiChat: (message: string, imagePaths?: string[], context?: string, options?: { skipSystemPrompt?: boolean, ignoreKnowledgeMode?: boolean, answerLength?: 'spoken' | 'chat' }) => Promise<void>
   onGeminiStreamToken: (callback: (token: string) => void) => () => void
   onGeminiStreamDone: (callback: () => void) => () => void
   onGeminiStreamError: (callback: (error: string) => void) => () => void;
@@ -242,6 +245,9 @@ export interface ElectronAPI {
 
   // Groq Fast Text Mode
   getAutoReplySettings: () => Promise<{ autoReplyOnFinal: boolean; speculativeAnswers: boolean }>;
+  /** Settings › General › Answer length (electron/llm/answerLength.ts). */
+  getAnswerLength?: () => Promise<{ value: 'shorter' | 'smart' | 'longer'; setByModePrompt: boolean }>;
+  setAnswerLength?: (value: 'shorter' | 'smart' | 'longer') => Promise<{ success: boolean; error?: string }>;
   setAutoReplySettings: (patch: { autoReplyOnFinal?: boolean; speculativeAnswers?: boolean }) => Promise<{ success: boolean; autoReplyOnFinal?: boolean; speculativeAnswers?: boolean; error?: string }>;
   getGroqFastTextMode: () => Promise<{ enabled: boolean }>;
   setGroqFastTextMode: (enabled: boolean) => Promise<{ success: boolean; error?: string }>;

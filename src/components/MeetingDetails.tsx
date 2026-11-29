@@ -9,6 +9,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism';
+import { copyText } from '../lib/copyText';
 
 const formatTime = (ms: number) => {
     const date = new Date(ms);
@@ -114,7 +115,7 @@ ${meeting.detailedSummary.keyPoints?.map(item => `- ${item}`).join('\n') || 'Non
         if (!textToCopy) return;
 
         try {
-            await navigator.clipboard.writeText(textToCopy);
+            await copyText(textToCopy);
             setIsCopied(true);
             setTimeout(() => setIsCopied(false), 2000);
         } catch (err) {
