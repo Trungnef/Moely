@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import { useResolvedTheme } from '../hooks/useResolvedTheme';
 import { motion, AnimatePresence } from 'framer-motion';
-import { InterviewPresetsCard } from './settings/InterviewPresetsCard';
+import { InterviewProfilesPanel, type ProfileTab } from './settings/InterviewProfilesPanel';
 import { copyText } from '../lib/copyText';
 
 const spring = { type: "spring" as const, stiffness: 100, damping: 20 };
@@ -397,6 +397,15 @@ export function ProfileIntelligenceSettings({ onClose }: { onClose: () => void }
     const [semanticResults, setSemanticResults] = useState<Array<{ category: string; title: string; snippet: string; score: number }>>([]);
     const [semanticSearching, setSemanticSearching] = useState(false);
     const [semanticError, setSemanticError] = useState('');
+    // Job (General + CV/JD) or Scholarship profiles; opens on the kind in use.
+    const [profileTab, setProfileTab] = useState<ProfileTab>('job');
+
+    useEffect(() => {
+        window.electronAPI?.interviewPresetsList?.().then((res) => {
+            const active = res?.presets.find(p => p.id === res.activeId);
+            if (active?.kind === 'scholarship') setProfileTab('scholarship');
+        }).catch(() => { });
+    }, []);
 
     useEffect(() => {
         // Proactively load career intelligence state
@@ -511,7 +520,9 @@ export function ProfileIntelligenceSettings({ onClose }: { onClose: () => void }
                             <span className="pi-beta-badge">BETA</span>
                         </div>
                         <p className="text-[13px] text-text-secondary" style={{ letterSpacing: '-0.005em' }}>
-                            Manage your persona, career history, and active job description
+                            {profileTab === 'job'
+                                ? 'Job interviews: your CV, job description and company research'
+                                : 'Scholarship interviews: one profile per scholarship'}
                         </p>
                     </div>
                 </div>
@@ -530,11 +541,13 @@ export function ProfileIntelligenceSettings({ onClose }: { onClose: () => void }
             <div className="flex-1 overflow-y-auto">
                 <div className="max-w-3xl mx-auto p-5 pb-12">
                     <div className="space-y-6">
-                        {/* Interview presets: company vs scholarship vs ... one-click switching */}
+                        {/* Interview profiles: Job (General + CV/JD) or one per scholarship */}
                         <BezelCard delay={0.12}>
-                            <InterviewPresetsCard onApplied={refreshAfterPreset} />
+                            <InterviewProfilesPanel tab={profileTab} onTabChange={setProfileTab} onApplied={refreshAfterPreset} />
                         </BezelCard>
 
+                        {/* Job-only material: shared by every job profile */}
+                        {profileTab === 'job' && (<>
                         <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.15, ...spring }} className="mb-4 pt-2">
                             <h3 className="text-lg font-bold text-text-primary tracking-tight">Professional Identity</h3>
                             <p className="text-[13px] text-text-secondary mt-1">
@@ -1635,6 +1648,7 @@ export function ProfileIntelligenceSettings({ onClose }: { onClose: () => void }
                                                 </div>
                                         </BezelCard>
                                     )}
+                        </>)}
 
                     </div>
                 </div>

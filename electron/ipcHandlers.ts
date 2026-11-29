@@ -3530,6 +3530,24 @@ export function initializeIpcHandlers(appState: AppState): void {
     }
   });
 
+  safeHandle("interview-presets:create-scholarship", async (_, name: string, fromPresetId?: string | null) => {
+    try {
+      const { InterviewPresetManager } = require('./services/InterviewPresetManager');
+      return { success: true, preset: InterviewPresetManager.getInstance().createScholarship(name, fromPresetId) };
+    } catch (e: any) {
+      return { success: false, error: e.message };
+    }
+  });
+
+  safeHandle("interview-presets:delete-profile", async (_, id: string) => {
+    try {
+      const { InterviewPresetManager } = require('./services/InterviewPresetManager');
+      return { success: true, ...InterviewPresetManager.getInstance().deleteProfile(id) };
+    } catch (e: any) {
+      return { success: false, error: e.message };
+    }
+  });
+
   safeHandle("modes:set-active", async (_, id: string | null) => {
     try {
       const { ModesManager } = require('./services/ModesManager');

@@ -50,6 +50,26 @@ const ACTIVE_KEY = 'interview_presets:active';
 const PERSONA_MODE_KEY = 'persona:mode';
 const MAX_NOTES = 4000;
 const MAX_KEYTERMS = 100;
+const GENERAL_MODE_ID = 'mode_general_default';
+
+// Starting point for a blank scholarship profile; the user replaces the bracketed parts.
+const SCHOLARSHIP_STARTER_INSTRUCTIONS = `SETTING: Live scholarship / graduate-admission interview for [scholarship and university]. A panel of professors questions the candidate, [your name].
+
+VOICE: You are [your name]. Output ONLY the words you say, in first person, in ENGLISH.
+
+LENGTH (read while speaking):
+- Default: 3 sentences, 45-70 words (about 25 seconds).
+- Deep technical follow-up: at most 4 sentences, 90 words.
+- Personal or short questions: 2-3 sentences, under 50 words.
+- One paragraph, no bullet points, no markdown.
+
+SENTENCE 1 = the direct answer. Sentences 2-3 = one reason or detail each. Simple spoken English, sentences under 18 words.
+
+HONESTY:
+- Only claim facts written in the reference files. Never invent papers, numbers, awards or results.
+- The research is a PROPOSAL: say "I plan to", "I expect".
+- For a weakness or doubt: accept it briefly, then give one concrete mitigation from the research plan.
+- If a fact is missing, answer sincerely and generally without inventing specifics.`;
 
 export class InterviewPresetManager {
     private static instance: InterviewPresetManager;
@@ -140,6 +160,66 @@ export class InterviewPresetManager {
     public delete(id: string): void {
         this.persist(this.list().filter(p => p.id !== id));
         if (this.getActiveId() === id) this.db().deleteAppState(ACTIVE_KEY);
+    }
+
+    /**
+     * New scholarship profile: its own Mode (answering instructions + reference files)
+     * plus a preset pointing at it. Started blank (a starter template) or copied from an
+     * existing profile — instructions, reference files, languages, notes and key terms.
+     * Scholarship profiles never use the job resume/JD (Profile Mode off).
+     */
+    public createScholarship(name: string, fromPresetId?: string | null): InterviewPreset {
+        const clean = (name || '').trim().slice(0, 80);
+        if (!clean) throw new Error('Give the scholarship profile a name.');
+        if (this.list().some(p => p.name.toLowerCase() === clean.toLowerCase())) {
+            throw new Error(`A profile named "${clean}" already exists.`);
+        }
+        const modes = ModesManager.getInstance();
+        const source = fromPresetId ? this.list().find(p => p.id === fromPresetId) : undefined;
+        if (fromPresetId && !source) throw new Error('The profile to copy from was not found.');
+        const sourceMode = source?.modeId ? modes.getModes().find(m => m.id === source.modeId) : undefined;
+
+        let modeName = clean;
+        for (let n = 2; modes.getModes().some(m => m.name === modeName); n++) modeName = `${clean} (${n})`;
+        const mode = modes.createMode({ name: modeName, templateType: sourceMode?.templateType ?? 'looking-for-work' });
+        modes.updateMode(mode.id, { customContext: sourceMode ? sourceMode.customContext : SCHOLARSHIP_STARTER_INSTRUCTIONS });
+        if (sourceMode) {
+            for (const f of modes.getReferenceFiles(sourceMode.id)) {
+                modes.addReferenceFile({ modeId: mode.id, fileName: f.fileName, content: f.content });
+            }
+        }
+
+        return this.save({
+            name: clean,
+            kind: 'scholarship',
+            modeId: mode.id,
+            useProfile: false,
+            customNotes: source?.customNotes ?? '',
+            sttLanguage: source?.sttLanguage ?? 'english-us',
+            sttLanguageInterviewer: source?.sttLanguageInterviewer ?? 'english-us',
+            aiResponseLanguage: source?.aiResponseLanguage ?? 'English',
+            sttKeyterms: source?.sttKeyterms ?? [],
+        });
+    }
+
+    /**
+     * Delete a profile. A scholarship profile also deletes its own Mode when no other
+     * profile uses it (never the built-in General mode).
+     */
+    public deleteProfile(id: string): { deletedModeId: string | null } {
+        const preset = this.list().find(p => p.id === id);
+        if (!preset) throw new Error('Profile not found');
+        this.delete(id);
+        const modeId = preset.modeId;
+        const sharedByAnother = this.list().some(p => p.modeId === modeId);
+        if (preset.kind !== 'scholarship' || !modeId || modeId === GENERAL_MODE_ID || sharedByAnother) {
+            return { deletedModeId: null };
+        }
+        const modes = ModesManager.getInstance();
+        const mode = modes.getModes().find(m => m.id === modeId);
+        if (!mode || mode.templateType === 'general') return { deletedModeId: null };
+        modes.deleteMode(modeId);
+        return { deletedModeId: modeId };
     }
 
     /** Apply a preset: persist every setting, then push it into the running app. */
