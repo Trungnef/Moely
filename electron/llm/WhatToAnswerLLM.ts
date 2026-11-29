@@ -4,6 +4,7 @@ import { TINY_WHAT_TO_ANSWER_PROMPT } from "./tinyPrompts";
 import { estimateTokens } from "./modelCapabilities";
 import { TemporalContext } from "./TemporalContextBuilder";
 import { IntentResult } from "./IntentClassifier";
+import { buildCurrentTurnBlock } from "./heardQuestion";
 
 // Dynamically imported to avoid circular dependency at module load time
 type ModesManagerType = {
@@ -34,7 +35,11 @@ export class WhatToAnswerLLM {
         intentResult?: IntentResult,
         imagePaths?: string[],
         question?: string,
-        sessionDigest?: string
+        sessionDigest?: string,
+        // The heard question being answered (auto-answer chain / latest interviewer turn).
+        // Rendered as <current_turn> after the conversation (#777). Omitted when the user's
+        // own newer question is the last turn.
+        currentTurnQuestion?: string
     ): AsyncGenerator<string> {
         const MEASURE = process.env.MEASURE_LATENCY === 'true';
         let tStart = 0, tIntent = 0, tTemporal = 0, tMode = 0, tTrunc = 0, tPrompt = 0, tStream = 0;
@@ -83,11 +88,12 @@ ${sessionDigest.trim().slice(0, 3000)}
             // Previously only the manual chat box saw the profile, so live answers were
             // generic and behavioral answers opened with "no experience loaded".
             // Pure coding questions skip it — the resume only distracts there.
+            let profileBlock = '';
             if (intentResult?.intent !== 'coding') {
                 try {
                     const { PersonaEngine } = require('../services/PersonaEngine');
                     const tiny = this.llmHelper.getPromptTier() === 'tiny';
-                    const profileBlock: string = PersonaEngine.getInstance().getLiveAnswerContext(
+                    profileBlock = PersonaEngine.getInstance().getLiveAnswerContext(
                         question || '',
                         tiny ? { resumeChars: 2500, jdChars: 1200 } : undefined
                     );
@@ -125,9 +131,15 @@ ${sessionDigest.trim().slice(0, 3000)}
             // doubled up to ~40k chars of reference files per request.
             const enrichedTranscript = `CONVERSATION:\n${workingTranscript}`;
 
-            const fullMessage = extraContext
-                ? `${extraContext}\n\n${enrichedTranscript}`
-                : enrichedTranscript;
+            // The newest heard question, who said it, and (for a question about the user's
+            // own side) that it is answered for that side, never asked back (#777).
+            const currentTurnBlock = currentTurnQuestion ? buildCurrentTurnBlock({
+                question: currentTurnQuestion,
+                grounded: Boolean(profileBlock?.trim() || modeContextBlock.trim()),
+                coding: intentResult?.intent === 'coding',
+            }) : '';
+
+            const fullMessage = [extraContext, enrichedTranscript, currentTurnBlock].filter(Boolean).join('\n\n');
 
             // ── Step 4: Resolve the system prompt (base + active mode suffix) ─
             // UNIVERSAL_WHAT_TO_ANSWER_PROMPT carries CORE_IDENTITY + EXECUTION_CONTRACT

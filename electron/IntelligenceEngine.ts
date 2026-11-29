@@ -4,6 +4,7 @@
 
 import { endsMidSentence, latestInterviewerQuestion, MID_SENTENCE_MAX_GAP_MS } from './llm/splitQuestionJoin';
 import { wasSpokenOverOtherParty, turnsWithoutUserLines } from './llm/overlappingTurns';
+import { userAskedOwnQuestionLast } from './llm/heardQuestion';
 import { EventEmitter } from 'events';
 import { LLMHelper } from './LLMHelper';
 import { SessionTracker, TranscriptSegment, SuggestionTrigger, ContextItem } from './SessionTracker';
@@ -785,8 +786,18 @@ export class IntelligenceEngine extends EventEmitter {
             // RC-03 fix: hold a reference to the generator so we can call .return()
             // to properly terminate the network request when a new generation starts.
             const sessionDigest = this.session.getEarlierSessionDigest(this.ANSWER_CONTEXT_SECONDS);
+            // The heard question goes to the model as <current_turn> with who said it (#777):
+            // "how long is your sprint?" is about the user's side, not asked by the user.
+            // Auto-answer / speculation pass the interviewer's question. On a manual press the
+            // latest interviewer question is used, unless the user asked a question of their
+            // own after it (a repeat of the interviewer's question while thinking does not
+            // count) — then nothing is pinned and the model reads the transcript as before.
+            const heardQuestion = (question && question.trim())
+                ? question
+                : (userAskedOwnQuestionLast(transcriptTurns) ? undefined : (intentSource || undefined));
             const stream = streamAborted ? null : this.whatToAnswerLLM.generateStream(
-                preparedTranscript, temporalContext, intentResult, imagePaths, intentSource || undefined, sessionDigest
+                preparedTranscript, temporalContext, intentResult, imagePaths, intentSource || undefined, sessionDigest,
+                heardQuestion
             );
 
             if (stream) {
