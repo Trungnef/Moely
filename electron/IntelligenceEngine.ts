@@ -141,6 +141,17 @@ export class IntelligenceEngine extends EventEmitter {
     // Interviewer words heard recently — used to recognise speaker→mic echo.
     private recentInterviewerWords: Array<{ words: Set<string>; at: number }> = [];
     private readonly ECHO_WINDOW_MS = 8000;
+    // Echo reaches the mic while the interviewer is talking; the user's own reply starts
+    // after they stop. A mic utterance that starts later than this after the interviewer's
+    // last word is the user, even when it reuses the question's words.
+    private readonly ECHO_START_GRACE_MS = 1000;
+    private lastInterviewerSpeechAt = 0;
+    private micUtteranceStartedAt = 0;
+    // An auto-answer held back because the user was talking (e.g. the interviewer cut in
+    // with "which datasets?"): it fires once the user pauses, unless they kept talking.
+    private readonly DEFERRED_ANSWER_MAX_MS = 10000;
+    private deferredAutoAnswer: { question: string; confidences: number[]; reason: string; at: number } | null = null;
+    private deferredAutoAnswerTimer: ReturnType<typeof setInterval> | null = null;
     // Mic lines said over the interviewer (#775): the newest interviewer final, the user's
     // speech time from before the current mic utterance (restored when that utterance turns
     // out to be echo / crosstalk), and the overlapped lines kept out of answer transcripts.
@@ -413,8 +424,42 @@ export class IntelligenceEngine extends EventEmitter {
         this.fireAutoAnswer(question, confidences, reason);
     }
 
+    private deferAutoAnswer(question: string, confidences: number[], reason: string): void {
+        this.deferredAutoAnswer = { question, confidences, reason, at: Date.now() };
+        if (this.deferredAutoAnswerTimer === null) {
+            this.deferredAutoAnswerTimer = setInterval(() => this.flushDeferredAutoAnswer(), 300);
+        }
+    }
+
+    private clearDeferredAutoAnswer(): void {
+        this.deferredAutoAnswer = null;
+        if (this.deferredAutoAnswerTimer !== null) {
+            clearInterval(this.deferredAutoAnswerTimer);
+            this.deferredAutoAnswerTimer = null;
+        }
+    }
+
+    /**
+     * Fire a held-back answer once the user pauses. Dropped when the user kept talking
+     * past DEFERRED_ANSWER_MAX_MS (they answered it themselves) or the interviewer
+     * started a new turn (that turn decides).
+     */
+    private flushDeferredAutoAnswer(): void {
+        const pending = this.deferredAutoAnswer;
+        if (!pending) { this.clearDeferredAutoAnswer(); return; }
+        if (Date.now() - pending.at > this.DEFERRED_ANSWER_MAX_MS || this.turnFinals.length > 0) {
+            this.clearDeferredAutoAnswer();
+            return;
+        }
+        if (Date.now() - this.effectiveUserSpeechTime() < this.USER_SPEAKING_SUPPRESS_MS) return;
+        this.clearDeferredAutoAnswer();
+        console.log(`[IntelligenceEngine] User paused — answering the held-back question: "${pending.question.substring(0, 60)}"`);
+        this.fireAutoAnswer(pending.question, pending.confidences, `${pending.reason}+after-user`);
+    }
+
     private rememberInterviewerSpeech(text: string): void {
         const now = Date.now();
+        this.lastInterviewerSpeechAt = now;
         this.recentInterviewerWords.push({ words: IntelligenceEngine.wordsOf(text), at: now });
         this.recentInterviewerWords = this.recentInterviewerWords.filter(e => now - e.at <= this.ECHO_WINDOW_MS);
     }
@@ -427,6 +472,10 @@ export class IntelligenceEngine extends EventEmitter {
         const now = Date.now();
         const recent = this.recentInterviewerWords.filter(e => now - e.at <= this.ECHO_WINDOW_MS);
         if (recent.length === 0) return false;
+        // The user answering ("My main research question is...") reuses the question's
+        // words, but starts after the interviewer stopped; echo starts while they talk.
+        const startedAt = this.micUtteranceStartedAt || now;
+        if (startedAt - this.lastInterviewerSpeechAt > this.ECHO_START_GRACE_MS) return false;
         const words = Array.from(IntelligenceEngine.wordsOf(text));
         if (words.length === 0) return false;
         const pool = new Set<string>();
@@ -474,9 +523,11 @@ export class IntelligenceEngine extends EventEmitter {
     private fireAutoAnswer(question: string, confidences: number[], reason: string): void {
         if (!this.isAutoReplyEnabled()) return;
         if (Date.now() - this.effectiveUserSpeechTime() < this.USER_SPEAKING_SUPPRESS_MS) {
-            console.log('[IntelligenceEngine] Turn ended while the user is speaking — not auto-answering');
+            console.log('[IntelligenceEngine] Turn ended while the user is speaking — holding the answer until they pause');
+            this.deferAutoAnswer(question, confidences, reason);
             return;
         }
+        this.clearDeferredAutoAnswer();
         // Don't interrupt explicit user-driven modes (manual chat, recap, code hint, ...)
         if (this.activeMode !== 'idle' && this.activeMode !== 'assist' && this.activeMode !== 'what_to_say') return;
         // Same question re-finalized / repeated within the dedupe window
@@ -505,7 +556,10 @@ export class IntelligenceEngine extends EventEmitter {
         if (segment.speaker === 'interviewer' && segment.text.trim()) {
             this.rememberInterviewerSpeech(segment.text);
             if (segment.final) this.lastInterviewerFinal = { text: segment.text.trim(), timestamp: segment.timestamp };
-        } else if (segment.speaker === 'user' && this.isLikelyEcho(segment.text)) {
+        } else if (segment.speaker === 'user' && segment.text.trim() && this.micUtteranceStartedAt === 0) {
+            this.micUtteranceStartedAt = Date.now();
+        }
+        if (segment.speaker === 'user' && this.isLikelyEcho(segment.text)) {
             // Without headphones the mic re-captures the interviewer from the speakers.
             // Treating that as the user talking blocked every auto-answer (user-speaking
             // suppression) and duplicated the interviewer's words as "ME" in the context.
@@ -513,6 +567,7 @@ export class IntelligenceEngine extends EventEmitter {
                 console.log(`[IntelligenceEngine] Ignoring mic echo of interviewer: "${segment.text.substring(0, 60)}"`);
                 // Earlier interims of this utterance may not have looked like echo yet.
                 this.closeUserUtterance(true);
+                this.micUtteranceStartedAt = 0;
             }
             return;
         }
@@ -574,6 +629,7 @@ export class IntelligenceEngine extends EventEmitter {
         } else if (segment.speaker === 'user' && segment.text.trim() && !spokenOverInterviewer) {
             this.lastUserSpeechTime = Date.now();
         }
+        if (segment.speaker === 'user' && segment.final) this.micUtteranceStartedAt = 0;
 
         // Check for follow-up intent if user is speaking
         if (result && !skipRefinementCheck && !spokenOverInterviewer && result.role === 'user' && this.session.getLastAssistantMessage()) {
@@ -1394,6 +1450,9 @@ export class IntelligenceEngine extends EventEmitter {
         this.userSpeechTimeBeforeUtterance = 0;
         this.openUserUtteranceText = '';
         this.overlappedUserLines = [];
+        this.lastInterviewerSpeechAt = 0;
+        this.micUtteranceStartedAt = 0;
+        this.clearDeferredAutoAnswer();
         this.clearStatementTimer();
         this.lastUserSpeechTime = 0;
         this.lastAutoQuestion = '';
