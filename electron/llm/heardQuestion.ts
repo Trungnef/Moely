@@ -167,6 +167,28 @@ export function userAskedOwnQuestionLast(turns: ReadonlyArray<{ role: string; te
 export const HEARD_QUESTION_PERSPECTIVE = '(Asked aloud by the other person in the meeting: in it, "I", "me", "my", '
     + '"we" and "our" mean that speaker; "you" and "your" mean the user you are answering for.)';
 
+/**
+ * Who the other person IS, per mode (upstream b929c3e0). The transcript labels
+ * the other side INTERVIEWER in every mode, so in Recruiting the candidate read
+ * as the interviewer. The note now names both roles; General and unknown modes
+ * keep the neutral wording.
+ */
+const HEARD_SPEAKER_BY_MODE: Readonly<Record<string, { speaker: string; user: string }>> = {
+    recruiting: { speaker: 'the candidate', user: 'the recruiter (interviewer) you are helping' },
+    sales: { speaker: 'the prospect', user: 'the seller you are helping' },
+    'looking-for-work': { speaker: 'the interviewer', user: 'the candidate you are answering for' },
+    'technical-interview': { speaker: 'the interviewer', user: 'the candidate you are answering for' },
+    'team-meet': { speaker: 'a colleague in the meeting', user: 'the user you are answering for' },
+    lecture: { speaker: 'the lecturer', user: 'the student you are helping' },
+};
+
+export function heardQuestionPerspective(modeType: string | null | undefined): string {
+    const r = modeType ? HEARD_SPEAKER_BY_MODE[modeType] : undefined;
+    if (!r) return HEARD_QUESTION_PERSPECTIVE;
+    return `(Said aloud by ${r.speaker}, not by the user: in it, "I", "me", "my", "we" and "our" mean ${r.speaker}; `
+        + `"you" and "your" mean ${r.user}.)`;
+}
+
 // A heard question about the USER's own side is answered for that side: nothing
 // about it invented, and never asked back. Upstream measured this next to the
 // question on live sessions: asked back 11 -> 0 of 48, a fact made up about
@@ -241,7 +263,7 @@ export interface CurrentTurnInput {
 export function buildCurrentTurnBlock(input: CurrentTurnInput): string {
     const question = String(input.question ?? '').replace(/\s+/g, ' ').trim();
     if (!question) return '';
-    const notes = [HEARD_QUESTION_PERSPECTIVE];
+    const notes = [heardQuestionPerspective(input.modeType)];
     // The personal-life note hands an own-life question back on purpose ("What's yours?"),
     // so the answer-side note (never ask back) is left out when it applies.
     const ownLife = personalLifeNotice(question, input.modeType);

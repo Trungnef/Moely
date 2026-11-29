@@ -75,3 +75,15 @@ test('personal-life note in General / Sales / Team Meet only, and it replaces th
   assert.doesNotMatch(job, /own life/);
   assert.match(job, /own side/);
 });
+
+// Ported from upstream b929c3e0: name who spoke per mode.
+test('heard-question note names the speaker and the user per mode; General stays neutral', () => {
+  const { heardQuestionPerspective, HEARD_QUESTION_PERSPECTIVE } = hq;
+  assert.equal(heardQuestionPerspective('general'), HEARD_QUESTION_PERSPECTIVE);
+  assert.equal(heardQuestionPerspective(null), HEARD_QUESTION_PERSPECTIVE);
+  assert.match(heardQuestionPerspective('recruiting'), /Said aloud by the candidate, not by the user/);
+  assert.match(heardQuestionPerspective('recruiting'), /"you" and "your" mean the recruiter/);
+  assert.match(heardQuestionPerspective('technical-interview'), /mean the interviewer; "you" and "your" mean the candidate/);
+  const block = buildCurrentTurnBlock({ question: 'What is the team size?', grounded: false, modeType: 'recruiting' });
+  assert.match(block, /Said aloud by the candidate/);
+});
