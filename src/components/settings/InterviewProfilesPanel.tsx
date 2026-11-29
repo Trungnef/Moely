@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type MouseEvent } from 'react';
 import {
     Briefcase, GraduationCap, Plus, Check, Pencil, Trash2, Loader2, X, Copy,
     FileText, Upload, Languages, Tags, StickyNote, ScrollText, AlertTriangle, type LucideIcon,
@@ -20,6 +20,7 @@ interface Preset {
     sttKeyterms: string[];
     createdAt: string;
     updatedAt: string;
+    lastAppliedAt?: string;
 }
 
 interface ModeInfo { id: string; name: string; templateType: string; customContext: string; referenceFileCount: number }
@@ -50,6 +51,9 @@ const MAX_TOTAL_CHARS = 40_000;
 const fieldCls = 'w-full bg-bg-input border border-border-subtle rounded-xl px-3 py-2 text-[13px] text-text-primary focus:outline-none focus:border-border-muted';
 const labelCls = 'block text-[11px] font-semibold uppercase tracking-wider text-text-tertiary mb-1.5';
 const isJob = (p: Preset) => p.kind !== 'scholarship';
+const kindOf = (p: Preset): ProfileTab => (isJob(p) ? 'job' : 'scholarship');
+/** Most recently used first (never used last, in list order). */
+const byRecent = (a: Preset, b: Preset) => (b.lastAppliedAt || '').localeCompare(a.lastAppliedAt || '');
 
 const SCHOLARSHIP_TEMPLATES: Array<{ value: string; label: string }> = [
     { value: 'scholarship', label: 'Scholarship / academic interview (recommended)' },
@@ -66,7 +70,7 @@ const ActiveBadge = () => (
 
 const IconButton = ({ onClick, label, danger, children }: { onClick: () => void; label: string; danger?: boolean; children: ReactNode }) => (
     <button
-        onClick={onClick}
+        onClick={(e: MouseEvent) => { e.stopPropagation(); onClick(); }}
         aria-label={label}
         title={label}
         className={`p-1.5 rounded-full text-text-tertiary transition-colors ${danger ? 'hover:text-red-500 hover:bg-red-500/10' : 'hover:text-text-primary hover:bg-bg-surface'}`}
@@ -111,17 +115,27 @@ export function InterviewProfilesPanel({ tab, onTabChange, onApplied }: {
     const [busy, setBusy] = useState<string | null>(null);
     const [message, setMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
-    const reload = useCallback(async () => {
+    const onTabChangeRef = useRef(onTabChange);
+    onTabChangeRef.current = onTabChange;
+
+    // syncTab: show the tab of the profile in use (on open and when a profile is switched
+    // anywhere in the app); other reloads keep the tab the user is on.
+    const reload = useCallback(async (syncTab = false) => {
         const [res, m] = await Promise.all([api?.interviewPresetsList?.(), api?.modesGetAll?.()]);
-        if (res) { setPresets(res.presets); setActiveId(res.activeId); }
+        if (res) {
+            setPresets(res.presets);
+            setActiveId(res.activeId);
+            const act = res.presets.find(p => p.id === res.activeId);
+            if (syncTab && act) onTabChangeRef.current(kindOf(act as Preset));
+        }
         if (m) setModes(m.map(x => ({ id: x.id, name: x.name, templateType: x.templateType, customContext: x.customContext, referenceFileCount: x.referenceFileCount })));
     }, [api]);
 
     useEffect(() => {
-        reload().catch(() => { });
+        reload(true).catch(() => { });
         api?.getRecognitionLanguages?.().then(l => setSttLanguages(l || {})).catch(() => { });
         api?.getAiResponseLanguages?.().then(l => setAiLanguages(l || [])).catch(() => { });
-        const off = api?.onInterviewPresetApplied?.(() => { reload().catch(() => { }); });
+        const off = api?.onInterviewPresetApplied?.(() => { reload(true).catch(() => { }); });
         return () => { off?.(); };
     }, [api, reload]);
 
@@ -153,6 +167,20 @@ export function InterviewProfilesPanel({ tab, onTabChange, onApplied }: {
                 onApplied?.();
             } else flash('error', res?.error || 'Could not switch profile.');
         } finally { setBusy(null); }
+    };
+
+    /**
+     * The two tabs are the two ways of answering: choosing one puts its most recently
+     * used profile in use at once. A kind without any profile only opens its tab, so a
+     * first profile can be created there (and is then used).
+     */
+    const selectTab = async (kind: ProfileTab) => {
+        setDraft(null);
+        setCreating(null);
+        onTabChange(kind);
+        if (active && kindOf(active) === kind) return;
+        const target = presets.filter(p => kindOf(p) === kind).sort(byRecent)[0];
+        if (target) await apply(target);
     };
 
     const loadFiles = async (modeId: string | null) => {
@@ -204,6 +232,7 @@ export function InterviewProfilesPanel({ tab, onTabChange, onApplied }: {
                 aiResponseLanguage: res.preset.aiResponseLanguage, keyterms: res.preset.sttKeyterms.join(', '),
             });
             await loadFiles(res.preset.modeId);
+            if (!active || kindOf(active) !== 'scholarship') await apply(res.preset as Preset);
             flash('ok', `Created "${res.preset.name}". Add its documents and instructions, then Save.`);
         } finally { setBusy(null); }
     };
@@ -239,8 +268,10 @@ export function InterviewProfilesPanel({ tab, onTabChange, onApplied }: {
                 sttKeyterms: draft.keyterms.split(/[,\n]/).map(t => t.trim()).filter(Boolean),
             });
             if (!res?.success || !res.preset) { flash('error', res?.error || 'Could not save the profile.'); return; }
-            // Re-apply the profile in use so languages, notes and key terms take effect now.
-            if (res.preset.id === activeId) {
+            // Re-apply the profile in use so languages, notes and key terms take effect now;
+            // a first profile of the tab's kind is put in use.
+            const firstOfKind = !draft.id && (!active || kindOf(active) !== (scholarship ? 'scholarship' : 'job'));
+            if (res.preset.id === activeId || firstOfKind) {
                 await api?.interviewPresetsApply?.(res.preset.id);
                 onApplied?.();
             }
@@ -280,19 +311,18 @@ export function InterviewProfilesPanel({ tab, onTabChange, onApplied }: {
     };
 
     // ── pieces (plain functions, not components, so inputs keep focus) ───
-    const renderUseButton = (p: Preset) => {
-        const isActive = p.id === activeId;
-        return (
-            <button
-                onClick={() => apply(p)}
-                disabled={busy !== null || isActive}
-                className={`flex items-center justify-center gap-1.5 text-[12px] font-bold rounded-full px-3.5 py-1.5 transition-colors ${isActive ? 'bg-accent-primary/15 text-accent-primary cursor-default' : 'bg-text-primary text-bg-main hover:opacity-90'} ${busy && busy !== p.id ? 'opacity-50' : ''}`}
-            >
-                {busy === p.id ? <Loader2 size={12} className="animate-spin" /> : isActive ? <Check size={12} /> : null}
-                {isActive ? 'In use' : 'Use'}
-            </button>
-        );
+    const renderStatus = (p: Preset) => {
+        if (busy === p.id) return <span className="flex items-center gap-1 text-[11px] text-text-tertiary"><Loader2 size={11} className="animate-spin" /> Switching</span>;
+        if (p.id === activeId) return <ActiveBadge />;
+        return <span className="text-[11px] font-semibold text-text-tertiary group-hover:text-text-primary">Use</span>;
     };
+    const renderRadio = (p: Preset) => (
+        <span className={`w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 ${p.id === activeId ? 'border-accent-primary' : 'border-text-tertiary/60 group-hover:border-text-secondary'}`}>
+            {p.id === activeId && <span className="w-2 h-2 rounded-full bg-accent-primary" />}
+        </span>
+    );
+    const rowCls = (p: Preset) => `group cursor-pointer rounded-2xl border transition-colors ${p.id === activeId ? 'border-accent-primary/50 bg-accent-primary/5' : 'border-border-subtle bg-bg-input/40 hover:bg-bg-input hover:border-border-muted'} ${busy && busy !== p.id ? 'opacity-60 pointer-events-none' : ''}`;
+    const useOnClick = (p: Preset) => () => { if (p.id !== activeId && busy === null) apply(p); };
 
     const languageFields = draft && (
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -449,21 +479,24 @@ export function InterviewProfilesPanel({ tab, onTabChange, onApplied }: {
         </div>
     );
 
-    const renderTabButton = (value: ProfileTab, Icon: LucideIcon, title: string, subtitle: string) => {
+    const renderTabButton = (value: ProfileTab, Icon: LucideIcon, title: string) => {
         const selected = tab === value;
-        const holdsActive = active ? (value === 'job' ? isJob(active) : !isJob(active)) : false;
+        const holdsActive = !!active && kindOf(active) === value;
+        const next = presets.filter(p => kindOf(p) === value).sort(byRecent)[0];
+        const subtitle = holdsActive ? `In use: ${active!.name}` : next ? `Switches to: ${next.name}` : 'No profile yet: create one';
         return (
             <button
-                onClick={() => { onTabChange(value); setDraft(null); setCreating(null); }}
+                onClick={() => selectTab(value)}
+                disabled={busy !== null}
                 className={`flex-1 text-left rounded-2xl border px-4 py-3 transition-colors ${selected ? 'border-accent-primary/60 bg-accent-primary/5' : 'border-border-subtle bg-bg-input/40 hover:bg-bg-input'}`}
                 aria-pressed={selected}
             >
                 <div className="flex items-center gap-2">
                     <Icon size={15} className={selected ? 'text-accent-primary' : 'text-text-secondary'} />
                     <span className="text-[13px] font-bold text-text-primary">{title}</span>
-                    {holdsActive && <span className="ml-auto w-2 h-2 rounded-full bg-emerald-400" title="The profile in use is here" />}
+                    {holdsActive && <span className="ml-auto w-2 h-2 rounded-full bg-emerald-400" title="In use" />}
                 </div>
-                <p className="text-[11px] text-text-tertiary mt-1">{subtitle}</p>
+                <p className={`text-[11px] mt-1 truncate ${holdsActive ? 'text-text-secondary' : 'text-text-tertiary'}`}>{subtitle}</p>
             </button>
         );
     };
@@ -473,7 +506,7 @@ export function InterviewProfilesPanel({ tab, onTabChange, onApplied }: {
             <div className="flex items-start justify-between gap-4">
                 <div>
                     <h4 className="text-sm font-bold text-text-primary tracking-tight">Interview profile</h4>
-                    <p className="text-xs text-text-secondary mt-0.5">Choose what Natively answers for. Switching takes effect at once, even mid-meeting.</p>
+                    <p className="text-xs text-text-secondary mt-0.5">Pick a tab to answer as a job candidate or a scholarship applicant, then pick the profile. Takes effect at once, even mid-meeting.</p>
                 </div>
                 <div className="shrink-0 text-right">
                     <div className="text-[10px] font-semibold uppercase tracking-wider text-text-tertiary">In use</div>
@@ -489,8 +522,8 @@ export function InterviewProfilesPanel({ tab, onTabChange, onApplied }: {
             </div>
 
             <div className="flex gap-3">
-                {renderTabButton('job', Briefcase, 'Job interview · General', 'Answers from the CV & JD on this page')}
-                {renderTabButton('scholarship', GraduationCap, 'Scholarship', 'One profile per scholarship, own documents')}
+                {renderTabButton('job', Briefcase, 'Job interview · General')}
+                {renderTabButton('scholarship', GraduationCap, 'Scholarship')}
             </div>
 
             {message && (
@@ -501,13 +534,14 @@ export function InterviewProfilesPanel({ tab, onTabChange, onApplied }: {
 
             {draft ? editor : tab === 'job' ? (
                 <div className="space-y-2">
+                    {jobProfiles.length > 0 && <div className={labelCls}>Job profiles · click one to use it</div>}
                     {jobProfiles.length === 0 && (
                         <p className="text-[12px] text-text-tertiary px-1 py-2">No job profile yet. Create one to answer with your CV and JD.</p>
                     )}
                     {jobProfiles.map(p => (
-                        <div key={p.id} className={`flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 ${p.id === activeId ? 'border-accent-primary/50 bg-accent-primary/5' : 'border-border-subtle bg-bg-input/40'}`}>
+                        <div key={p.id} role="button" tabIndex={0} onClick={useOnClick(p)} onKeyDown={e => { if (e.key === 'Enter') useOnClick(p)(); }} className={`flex items-center justify-between gap-3 px-4 py-3 ${rowCls(p)}`}>
                             <div className="flex items-center gap-3 min-w-0">
-                                <div className="w-8 h-8 rounded-full bg-bg-input border border-border-subtle flex items-center justify-center text-text-primary shrink-0"><Briefcase size={14} /></div>
+                                {renderRadio(p)}
                                 <div className="min-w-0">
                                     <div className="text-[13px] font-bold text-text-primary truncate">{p.name}</div>
                                     <div className="text-[11px] text-text-tertiary truncate">
@@ -515,9 +549,10 @@ export function InterviewProfilesPanel({ tab, onTabChange, onApplied }: {
                                     </div>
                                 </div>
                             </div>
-                            <div className="flex items-center gap-1 shrink-0">
+                            <div className="flex items-center gap-2 shrink-0">
+                                {renderStatus(p)}
                                 <IconButton onClick={() => openEditor(p)} label="Edit profile"><Pencil size={13} /></IconButton>
-                                {renderUseButton(p)}
+                                {jobProfiles.length > 1 && <IconButton onClick={() => remove(p)} label="Delete profile" danger><Trash2 size={13} /></IconButton>}
                             </div>
                         </div>
                     ))}
@@ -531,14 +566,15 @@ export function InterviewProfilesPanel({ tab, onTabChange, onApplied }: {
                     {scholarshipProfiles.length === 0 && !creating && (
                         <p className="text-[12px] text-text-tertiary px-1 py-2">No scholarship profile yet. Create one per scholarship you apply for.</p>
                     )}
+                    {scholarshipProfiles.length > 0 && <div className={labelCls}>Scholarship profiles · click one to use it</div>}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         {scholarshipProfiles.map(p => {
                             const mode = modeOf(p);
                             return (
-                                <div key={p.id} className={`rounded-2xl border p-4 flex flex-col gap-3 ${p.id === activeId ? 'border-accent-primary/50 bg-accent-primary/5' : 'border-border-subtle bg-bg-input/40'}`}>
+                                <div key={p.id} role="button" tabIndex={0} onClick={useOnClick(p)} onKeyDown={e => { if (e.key === 'Enter') useOnClick(p)(); }} className={`p-4 flex flex-col gap-3 ${rowCls(p)}`}>
                                     <div className="flex items-start justify-between gap-2">
                                         <div className="flex items-center gap-2.5 min-w-0">
-                                            <div className="w-8 h-8 rounded-full bg-bg-input border border-border-subtle flex items-center justify-center text-text-primary shrink-0"><GraduationCap size={14} /></div>
+                                            {renderRadio(p)}
                                             <div className="min-w-0">
                                                 <div className="text-[13px] font-bold text-text-primary truncate">{p.name}</div>
                                                 <div className="text-[11px] text-text-tertiary">{mode ? `${mode.referenceFileCount} document${mode.referenceFileCount === 1 ? '' : 's'}` : 'Instructions missing'} · {p.aiResponseLanguage === 'auto' ? 'answers same as question' : `answers in ${p.aiResponseLanguage}`}</div>
@@ -550,7 +586,7 @@ export function InterviewProfilesPanel({ tab, onTabChange, onApplied }: {
                                             <IconButton onClick={() => remove(p)} label="Delete profile" danger><Trash2 size={13} /></IconButton>
                                         </div>
                                     </div>
-                                    <div className="mt-auto">{renderUseButton(p)}</div>
+                                    <div className="mt-auto">{renderStatus(p)}</div>
                                 </div>
                             );
                         })}

@@ -215,6 +215,57 @@ export class InterviewPresetManager {
         return owners.slice().sort((a, b) => (b.lastAppliedAt || '').localeCompare(a.lastAppliedAt || ''))[0];
     }
 
+    /**
+     * Keep scholarship profiles in step with Modes: a Mode on the Scholarship template
+     * created or switched in Settings → Modes gets a profile (so it shows in Profile
+     * Intelligence), and a scholarship profile whose Mode was deleted goes too.
+     * Returns true when the list changed.
+     */
+    public syncScholarshipProfiles(): boolean {
+        const modes = ModesManager.getInstance().getModes();
+        const modeIds = new Set(modes.map(m => m.id));
+        const presets = this.list();
+        const kept = presets.filter(p => !(p.kind === 'scholarship' && p.modeId && !modeIds.has(p.modeId)));
+        let changed = kept.length !== presets.length;
+        for (const mode of modes) {
+            if (mode.templateType !== 'scholarship' || kept.some(p => p.modeId === mode.id)) continue;
+            let name = mode.name.trim().slice(0, 80) || 'Scholarship';
+            for (let n = 2; kept.some(p => p.name.toLowerCase() === name.toLowerCase()); n++) name = `${mode.name.trim()} (${n})`;
+            kept.push(this.normalize({
+                name,
+                kind: 'scholarship',
+                modeId: mode.id,
+                useProfile: false,
+                customNotes: '',
+                sttLanguage: 'english-us',
+                sttLanguageInterviewer: 'english-us',
+                aiResponseLanguage: 'English',
+                sttKeyterms: [],
+            }));
+            changed = true;
+        }
+        if (changed) {
+            this.persist(kept);
+            const active = this.getActiveId();
+            if (active && !kept.some(p => p.id === active)) this.clearActive();
+        }
+        return changed;
+    }
+
+    /** A Mode was renamed: a scholarship profile named after it follows the new name. */
+    public renameWithMode(modeId: string, oldName: string, newName: string): void {
+        const clean = newName.trim().slice(0, 80);
+        if (!clean || clean === oldName) return;
+        const presets = this.list();
+        if (presets.some(p => p.name.toLowerCase() === clean.toLowerCase())) return;
+        let changed = false;
+        const next = presets.map(p => {
+            if (p.kind === 'scholarship' && p.modeId === modeId && p.name === oldName) { changed = true; return { ...p, name: clean }; }
+            return p;
+        });
+        if (changed) this.persist(next);
+    }
+
     /** No profile in use (a Mode without a profile was chosen, or none). */
     public clearActive(): void {
         this.db().deleteAppState(ACTIVE_KEY);

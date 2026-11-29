@@ -3439,6 +3439,10 @@ export function initializeIpcHandlers(appState: AppState): void {
         name: params.name,
         templateType: params.templateType as any,
       });
+      try {
+        const { InterviewPresetManager } = require('./services/InterviewPresetManager');
+        InterviewPresetManager.getInstance().syncScholarshipProfiles();
+      } catch (syncErr) { console.warn('[IPC] scholarship profile sync failed:', syncErr); }
       return { success: true, mode };
     } catch (e: any) {
       console.error('[IPC] modes:create error:', e);
@@ -3450,7 +3454,15 @@ export function initializeIpcHandlers(appState: AppState): void {
     try {
       const { ModesManager } = require('./services/ModesManager');
       const mgr = ModesManager.getInstance();
+      const oldName = mgr.getModes().find((m: any) => m.id === id)?.name;
       mgr.updateMode(id, updates);
+      // Scholarship profiles follow their Mode (Profile Intelligence lists profiles).
+      try {
+        const { InterviewPresetManager } = require('./services/InterviewPresetManager');
+        const presets = InterviewPresetManager.getInstance();
+        if (oldName && updates.name) presets.renameWithMode(id, oldName, updates.name);
+        presets.syncScholarshipProfiles();
+      } catch (syncErr) { console.warn('[IPC] scholarship profile sync failed:', syncErr); }
       return { success: true };
     } catch (e: any) {
       console.error('[IPC] modes:update error:', e);
@@ -3462,6 +3474,10 @@ export function initializeIpcHandlers(appState: AppState): void {
     try {
       const { ModesManager } = require('./services/ModesManager');
       ModesManager.getInstance().deleteMode(id);
+      try {
+        const { InterviewPresetManager } = require('./services/InterviewPresetManager');
+        InterviewPresetManager.getInstance().syncScholarshipProfiles();
+      } catch (syncErr) { console.warn('[IPC] scholarship profile sync failed:', syncErr); }
       return { success: true };
     } catch (e: any) {
       console.error('[IPC] modes:delete error:', e);
@@ -3493,6 +3509,7 @@ export function initializeIpcHandlers(appState: AppState): void {
   safeHandle("interview-presets:list", async () => {
     const { InterviewPresetManager } = require('./services/InterviewPresetManager');
     const m = InterviewPresetManager.getInstance();
+    try { m.syncScholarshipProfiles(); } catch (e) { console.warn('[IPC] scholarship profile sync failed:', e); }
     return { presets: m.list(), activeId: m.getActiveId() };
   });
 
