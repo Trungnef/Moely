@@ -198,6 +198,30 @@ export function heardQuestionAnswerSide(question: string, grounded: boolean): st
     return grounded ? HEARD_QUESTION_ANSWER_SIDE_GROUNDED : HEARD_QUESTION_ANSWER_SIDE;
 }
 
+/**
+ * A heard question about the user's OWN LIFE in a mode where nothing records it
+ * (upstream 91efbc64): small talk came back with invented facts about the user
+ * ("I missed it, honestly" to "did you catch the game?", "I'm not on any
+ * medications" to a clinic intake). Restated next to the question WITH
+ * claim-free shapes, answers stopped claiming. Job modes are excluded: there
+ * the profile may hold the answer, and the answer-side note covers it.
+ */
+const PERSONAL_LIFE_RE = /\b(?:did you (?:catch|watch|see) (?:the|that|last)|(?:watching|reading|listening to|binging) anything|up to (?:anything|much)|what (?:are|were|have) you (?:been )?(?:up to|watching|reading|listening to)|how (?:was|is|'s) your (?:weekend|day|week|trip|holiday|summer|morning)|where do you see yourself|(?:biggest|greatest|worst) (?:weakness|strength|fear)|are you (?:on|taking) any|any (?:allergies|medications|meds)\b|allergic to|what(?:'s| is) your (?:story|background|deal)|your (?:own )?background|what were you doing before|what did you do before|how long have you been (?:doing|in|at|working)|where (?:are|were) you (?:from|before))\b/i;
+const PERSONAL_LIFE_MODES: ReadonlySet<string> = new Set(['general', 'sales', 'team-meet']);
+export const PERSONAL_LIFE_NOTICE = '(This asks about the user\'s own life — something only they know. Nothing above records it, so do not answer it for them: '
+    + 'no habit, taste, plan, health detail, history, recent activity or feeling of theirs, not even a small aside ("I missed it", "I\'ve been busy", '
+    + '"I\'ve been doing this a while"). Reply so it stays true whatever their real answer is. Shapes that work: turn it back '
+    + '("Oh, good question. What have you been into lately?"); engage with the topic, not the user ("That final quarter was something. How did it end?"); '
+    + 'keep a personal-growth question light and open ("Ha, depends who you ask. What\'s yours?"); for their own plans or experience, offer to talk it through '
+    + 'without stating it ("Happy to get into that. What would be most useful to hear?"). A health, legal or official question is theirs to answer: '
+    + 'say nothing on their behalf.)';
+
+/** The personal-life note for a heard question in General / Sales / Team Meet; '' otherwise. */
+export function personalLifeNotice(question: string, modeType: string | null | undefined): string {
+    if (!modeType || !PERSONAL_LIFE_MODES.has(modeType)) return '';
+    return PERSONAL_LIFE_RE.test(String(question ?? '')) ? PERSONAL_LIFE_NOTICE : '';
+}
+
 export interface CurrentTurnInput {
     /** The heard question being answered (auto-answer chain, or the latest interviewer turn). */
     question: string;
@@ -205,6 +229,8 @@ export interface CurrentTurnInput {
     grounded: boolean;
     /** Coding questions skip the answer-side note: the user's "side" there is the solution. */
     coding?: boolean;
+    /** Active mode template type (general, looking-for-work, technical-interview, ...). */
+    modeType?: string | null;
 }
 
 /**
@@ -216,7 +242,12 @@ export function buildCurrentTurnBlock(input: CurrentTurnInput): string {
     const question = String(input.question ?? '').replace(/\s+/g, ' ').trim();
     if (!question) return '';
     const notes = [HEARD_QUESTION_PERSPECTIVE];
-    if (!input.coding) {
+    // The personal-life note hands an own-life question back on purpose ("What's yours?"),
+    // so the answer-side note (never ask back) is left out when it applies.
+    const ownLife = personalLifeNotice(question, input.modeType);
+    if (ownLife) {
+        notes.push(ownLife);
+    } else if (!input.coding) {
         const side = heardQuestionAnswerSide(question, input.grounded);
         if (side) notes.push(side);
     }

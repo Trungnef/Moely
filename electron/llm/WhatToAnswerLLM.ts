@@ -11,6 +11,7 @@ type ModesManagerType = {
     getInstance: () => {
         getActiveModeSystemPromptSuffix: () => string;
         buildActiveModeContextBlock: () => string;
+        getActiveMode: () => { templateType: string } | null;
     };
 };
 
@@ -133,10 +134,16 @@ ${sessionDigest.trim().slice(0, 3000)}
 
             // The newest heard question, who said it, and (for a question about the user's
             // own side) that it is answered for that side, never asked back (#777).
+            let activeModeType: string | null = null;
+            try {
+                const { ModesManager } = require('../services/ModesManager') as { ModesManager: ModesManagerType };
+                activeModeType = ModesManager.getInstance().getActiveMode()?.templateType ?? null;
+            } catch { /* already warned above */ }
             const currentTurnBlock = currentTurnQuestion ? buildCurrentTurnBlock({
                 question: currentTurnQuestion,
                 grounded: Boolean(profileBlock?.trim() || modeContextBlock.trim()),
                 coding: intentResult?.intent === 'coding',
+                modeType: activeModeType,
             }) : '';
 
             const fullMessage = [extraContext, enrichedTranscript, currentTurnBlock].filter(Boolean).join('\n\n');

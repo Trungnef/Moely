@@ -60,3 +60,18 @@ test('buildCurrentTurnBlock: question, perspective, side note; coding skips the 
   assert.doesNotMatch(coding, /own side/);
   assert.equal(buildCurrentTurnBlock({ question: '  ', grounded: false }), '');
 });
+
+// Ported from upstream 91efbc64: a heard question about the user's own life is theirs to answer.
+test('personal-life note in General / Sales / Team Meet only, and it replaces the answer-side note', () => {
+  const { personalLifeNotice, PERSONAL_LIFE_NOTICE } = hq;
+  assert.equal(personalLifeNotice('did you catch the game last night?', 'general'), PERSONAL_LIFE_NOTICE);
+  assert.equal(personalLifeNotice('how was your weekend?', 'team-meet'), PERSONAL_LIFE_NOTICE);
+  assert.equal(personalLifeNotice('did you catch the game last night?', 'technical-interview'), '');
+  assert.equal(personalLifeNotice('did you run the migration on staging?', 'general'), '');
+  const block = buildCurrentTurnBlock({ question: 'how was your weekend?', grounded: false, modeType: 'general' });
+  assert.match(block, /own life/);
+  assert.doesNotMatch(block, /own side/);
+  const job = buildCurrentTurnBlock({ question: 'what is your biggest weakness?', grounded: true, modeType: 'looking-for-work' });
+  assert.doesNotMatch(job, /own life/);
+  assert.match(job, /own side/);
+});
