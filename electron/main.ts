@@ -350,7 +350,7 @@ export class AppState {
     this.screenshotHelper = new ScreenshotHelper(this.view)
     this.processingHelper = new ProcessingHelper(this)
 
-    this.applyWindowContentProtection(this.isUndetectable);
+    this.applyUndetectableToWindows(this.isUndetectable);
 
     if (process.platform === 'win32' || process.platform === 'darwin') {
       this.cropperWindowHelper.preload();
@@ -385,6 +385,9 @@ export class AppState {
     keybindManager.setupIpcHandlers();
     keybindManager.onUpdate(() => {
       this.updateTrayMenu();
+      if (process.platform === 'win32') {
+        this._broadcastToAllWindows('windows-visibility-changed', this.getWindowsVisibility());
+      }
     });
 
     // Stealth keyboard tap (CGEventTap) IPC. Renderer drives the permission
@@ -3433,6 +3436,9 @@ export class AppState {
     if (mode === 'launcher') {
       // In launcher mode, just physically hide/show the window
       this.windowHelper.toggleMainWindow();
+    } else if (process.platform === 'win32' && !this.windowHelper.isVisible()) {
+      // Native minimize/close can hide the window while React still considers it expanded.
+      this.windowHelper.showMainWindow(true);
     } else {
       // In overlay mode, send toggle-expand IPC to expand/collapse the UI
       const targetWindow = this.windowHelper.getOverlayWindow();
@@ -3624,8 +3630,32 @@ export class AppState {
     this.windowHelper.centerAndShowWindow()
   }
 
-  public createTray(): void {
-    this.showTray();
+  public getWindowsVisibility() {
+    return {
+      keepTrayIcon: SettingsManager.getInstance().get('keepTrayIconInUndetectable') === true,
+      ...KeybindManager.getInstance().getVisibilityShortcut(),
+    };
+  }
+
+  public setKeepTrayIcon(enabled: boolean): void {
+    const previous = this.getWindowsVisibility().keepTrayIcon;
+    if (enabled === previous) return;
+    try {
+      this.syncTrayVisibility(enabled);
+      SettingsManager.getInstance().set('keepTrayIconInUndetectable', enabled, { requirePersistence: true });
+    } catch (error) {
+      this.syncTrayVisibility(previous);
+      throw error;
+    }
+    this._broadcastToAllWindows('windows-visibility-changed', this.getWindowsVisibility());
+  }
+
+  public syncTrayVisibility(keepTrayIcon = SettingsManager.getInstance().get('keepTrayIconInUndetectable') === true): void {
+    if (!this.isUndetectable || (process.platform === 'win32' && keepTrayIcon)) {
+      this.showTray();
+    } else {
+      this.hideTray();
+    }
   }
 
   public showTray(): void {
@@ -3689,7 +3719,7 @@ export class AppState {
     // Helper to format accelerator for display (e.g. CommandOrControl+H -> Cmd+H)
     const formatAccel = (accel: string) => {
       return accel
-        .replace('CommandOrControl', 'Cmd')
+        .replace('CommandOrControl', process.platform === 'darwin' ? 'Cmd' : 'Ctrl')
         .replace('Command', 'Cmd')
         .replace('Control', 'Ctrl')
         .replace('OrControl', '') // Cleanup just in case
@@ -3698,9 +3728,8 @@ export class AppState {
 
     const displayScreenshot = formatAccel(screenshotAccel);
     // We can also get the toggle visibility shortcut if desired
-    const toggleKb = keybindManager.getKeybind('general:toggle-visibility');
-    const toggleAccel = toggleKb || 'CommandOrControl+B';
-    const displayToggle = formatAccel(toggleAccel);
+    const { accelerator, available } = keybindManager.getVisibilityShortcut();
+    const displayToggle = process.platform === 'win32' && !available ? '' : formatAccel(accelerator);
 
     const contextMenu = Menu.buildFromTemplate([
       {
@@ -3710,7 +3739,7 @@ export class AppState {
         }
       },
       {
-        label: `Toggle Window (${displayToggle})`,
+        label: displayToggle ? `Toggle Window (${displayToggle})` : 'Toggle Window',
         click: () => {
           this.toggleMainWindow()
         }
@@ -3767,8 +3796,8 @@ export class AppState {
     return this.hasDebugged
   }
 
-  private applyWindowContentProtection(enabled: boolean): void {
-    this.windowHelper.setContentProtection(enabled);
+  private applyUndetectableToWindows(enabled: boolean): void {
+    this.windowHelper.setUndetectable(enabled);
     this.settingsWindowHelper.setContentProtection(enabled);
     this.modelSelectorWindowHelper.setContentProtection(enabled);
     this.cropperWindowHelper.setContentProtection(enabled);
@@ -3782,17 +3811,26 @@ export class AppState {
     console.log(`[Stealth] setUndetectable(${state}) called`);
 
     try {
-      this.applyWindowContentProtection(state);
+      this.applyUndetectableToWindows(state);
       SettingsManager.getInstance().set('isUndetectable', state, { requirePersistence: true });
     } catch (error) {
       try {
-        this.applyWindowContentProtection(this.isUndetectable);
+        this.applyUndetectableToWindows(this.isUndetectable);
       } catch (restoreError) {
-        console.error('[Stealth] Could not restore window content protection:', restoreError);
+        console.error('[Stealth] Could not restore Undetectable mode:', restoreError);
       }
       throw error;
     }
     this.isUndetectable = state;
+
+    // Match the tray state used at startup. A tray failure must not invalidate a saved change.
+    if (process.platform === 'win32') {
+      try {
+        this.syncTrayVisibility();
+      } catch (error) {
+        console.error('[Stealth] Could not update the Windows tray icon:', error);
+      }
+    }
 
     // Cancel all pending disguise timers to prevent their app.setName() calls
     // from re-registering the dock icon after we hide it
@@ -4223,14 +4261,7 @@ async function initializeApp() {
 
   appState.createWindow()
 
-  // Apply initial stealth state based on isUndetectable setting.
-  // NOTE: app.dock.hide() was already called pre-emptively before createWindow()
-  // when isUndetectable=true. Here we only need to initialize the tray for non-stealth mode.
-  if (!appState.getUndetectable()) {
-    // Normal mode: show tray (dock is already showing — no need to call dock.show() again)
-    appState.showTray();
-  }
-  // Stealth mode: dock is already hidden, tray stays hidden, no action needed here.
+  appState.syncTrayVisibility();
   // Register global shortcuts using KeybindManager
   KeybindManager.getInstance().registerGlobalShortcuts()
 

@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron"
+import type { WindowsVisibility } from "../src/types/electron"
 
 // Types for the exposed Electron API
 interface ElectronAPI {
@@ -587,6 +588,13 @@ contextBridge.exposeInMainWorld("electronAPI", {
   openExternal: (url: string) => ipcRenderer.invoke("open-external", url),
   setUndetectable: (state: boolean) => ipcRenderer.invoke("set-undetectable", state),
   getUndetectable: () => ipcRenderer.invoke("get-undetectable"),
+  getWindowsVisibility: () => ipcRenderer.invoke("get-windows-visibility"),
+  setKeepTrayIcon: (enabled: boolean) => ipcRenderer.invoke("set-keep-tray-icon", enabled),
+  onWindowsVisibilityChanged: (callback: (state: WindowsVisibility) => void) => {
+    const listener = (_: Electron.IpcRendererEvent, state: WindowsVisibility) => callback(state)
+    ipcRenderer.on("windows-visibility-changed", listener)
+    return () => ipcRenderer.removeListener("windows-visibility-changed", listener)
+  },
   setOverlayMousePassthrough: (enabled: boolean) => ipcRenderer.invoke("set-overlay-mouse-passthrough", enabled),
   toggleOverlayMousePassthrough: () => ipcRenderer.invoke("toggle-overlay-mouse-passthrough"),
   getOverlayMousePassthrough: () => ipcRenderer.invoke("get-overlay-mouse-passthrough"),

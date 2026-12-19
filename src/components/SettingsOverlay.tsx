@@ -20,7 +20,7 @@ import { NativelyLogoMark } from './NativelyLogoMark';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useShortcuts } from '../hooks/useShortcuts';
 import { useResolvedTheme } from '../hooks/useResolvedTheme';
-import { UNDETECTABLE_DESCRIPTION, useUndetectable } from '../hooks/useUndetectable';
+import { useUndetectable } from '../hooks/useUndetectable';
 import {
     clampOverlayOpacity,
     getOverlayAppearance,
@@ -375,7 +375,10 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
     }, [isOpen, initialTab]);
     
     const { shortcuts, updateShortcut, resetShortcuts } = useShortcuts();
-    const { isUndetectable, canToggle, isBusy, error: undetectableError, toggleUndetectable } = useUndetectable();
+    const {
+        isUndetectable, canToggle, isBusy, error: undetectableError, toggleUndetectable,
+        description: undetectableDescription, shortcutIssue, recoveryHint, keepTrayIcon, setKeepTrayIcon,
+    } = useUndetectable();
     const isDisguiseLocked = isUndetectable === true || !canToggle;
     const [isMousePassthrough, setIsMousePassthrough] = useState(false);
     const [disguiseMode, setDisguiseMode] = useState<'terminal' | 'settings' | 'activity' | 'none'>('none');
@@ -1671,7 +1674,31 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
                                                     )}
                                                     <h3 className="text-lg font-bold text-text-primary">Undetectable</h3>
                                                 </div>
-                                                <p id="undetectable-description" className="text-xs text-text-secondary">{UNDETECTABLE_DESCRIPTION}</p>
+                                                <p id="undetectable-description" className="text-xs text-text-secondary">{undetectableDescription}</p>
+                                                {keepTrayIcon !== undefined && (
+                                                    <label className="mt-2 flex items-center gap-2 text-xs text-text-primary cursor-pointer">
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={keepTrayIcon}
+                                                            disabled={!canToggle}
+                                                            onChange={event => setKeepTrayIcon(event.target.checked)}
+                                                            className="accent-accent-primary"
+                                                        />
+                                                        Keep tray icon visible in Undetectable mode
+                                                    </label>
+                                                )}
+                                                {shortcutIssue && (
+                                                    <p id="visibility-shortcut-warning" role="status" className="mt-1 text-xs text-text-primary">
+                                                        {shortcutIssue} {recoveryHint}{' '}
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setActiveTab('keybinds')}
+                                                            className="underline underline-offset-2 focus-visible:ring-2 focus-visible:ring-accent-primary"
+                                                        >
+                                                            Change shortcut
+                                                        </button>
+                                                    </p>
+                                                )}
                                                 {undetectableError && <p role="alert" className="text-xs text-red-500">{undetectableError}</p>}
                                             </div>
                                             <button
@@ -1679,7 +1706,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
                                                 role="switch"
                                                 aria-label="Undetectable mode"
                                                 aria-checked={isUndetectable === true}
-                                                aria-describedby="undetectable-description"
+                                                aria-describedby={shortcutIssue ? 'undetectable-description visibility-shortcut-warning' : 'undetectable-description'}
                                                 aria-busy={isBusy}
                                                 disabled={!canToggle}
                                                 onClick={async () => {
@@ -2306,10 +2333,15 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
                                                         <span className="text-sm text-text-secondary font-medium group-hover:text-text-primary transition-colors">Toggle Visibility</span>
                                                     </div>
                                                     <KeyRecorder
-                                                        currentKeys={shortcuts.toggleVisibility}
+                                                        currentKeys={shortcuts.toggleVisibility.length ? shortcuts.toggleVisibility : ['Set shortcut']}
                                                         onSave={(keys) => updateShortcut('toggleVisibility', keys)}
                                                     />
                                                 </div>
+                                                {shortcutIssue && (
+                                                    <p role="status" className="pl-8 pb-1 text-xs text-text-secondary">
+                                                        {shortcutIssue} Choose another key combination.
+                                                    </p>
+                                                )}
                                                 <div className="flex items-center justify-between py-1.5 group">
                                                     <div className="flex items-center gap-3">
                                                         <span className="text-text-tertiary group-hover:text-text-primary transition-colors w-5 flex justify-center"><PointerOff size={14} /></span>

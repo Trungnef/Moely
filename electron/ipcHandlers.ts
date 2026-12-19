@@ -290,11 +290,12 @@ export function initializeIpcHandlers(appState: AppState): void {
   })
 
   safeHandle("show-window", async (event, inactive?: boolean) => {
-    // Default show main window (Launcher usually)
+    if (appState.getWindowHelper().isInactiveOverlaySender(event.sender)) return
     appState.showMainWindow(inactive)
   })
 
-  safeHandle("hide-window", async () => {
+  safeHandle("hide-window", async (event) => {
+    if (appState.getWindowHelper().isInactiveOverlaySender(event.sender)) return
     appState.hideMainWindow()
   })
 
@@ -710,6 +711,14 @@ export function initializeIpcHandlers(appState: AppState): void {
 
   safeHandle("get-undetectable", async () => {
     return appState.getUndetectable()
+  })
+
+  safeHandle("get-windows-visibility", () => appState.getWindowsVisibility())
+  safeHandle("set-keep-tray-icon", (_, enabled: unknown) => {
+    if (process.platform !== 'win32' || typeof enabled !== 'boolean') {
+      throw new Error('Expected a Windows tray icon preference.')
+    }
+    appState.setKeepTrayIcon(enabled)
   })
 
   // Adapted from public PR #113 — verify premium interaction
@@ -3165,6 +3174,8 @@ export function initializeIpcHandlers(appState: AppState): void {
 
   safeHandle("profile:get-status", async () => {
     try {
+      const { InterviewPresetManager } = require('./services/InterviewPresetManager');
+      if (InterviewPresetManager.getInstance().isScholarshipActive()) return { hasProfile: false, profileMode: false };
       return CareerIntelligenceEngine.getInstance().getProfileState().status;
     } catch (error: any) {
       return { hasProfile: false, profileMode: false };
@@ -3173,9 +3184,13 @@ export function initializeIpcHandlers(appState: AppState): void {
 
   safeHandle("profile:set-mode", async (_, enabled: boolean) => {
     try {
+      const { InterviewPresetManager } = require('./services/InterviewPresetManager');
+      if (enabled && InterviewPresetManager.getInstance().isScholarshipActive()) {
+        return { success: false, error: 'Scholarship profiles use their own documents.' };
+      }
       const result = CareerIntelligenceEngine.getInstance().setMode(enabled);
       SettingsManager.getInstance().set('knowledgeMode', enabled);
-      return result;
+      return keepInJobProfile(result);
     } catch (error: any) {
       return { success: false, error: error.message };
     }

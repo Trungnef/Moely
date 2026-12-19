@@ -1,3 +1,9 @@
+export interface WindowsVisibility {
+  keepTrayIcon: boolean
+  accelerator: string
+  available: boolean
+}
+
 export interface ElectronAPI {
   updateContentDimensions: (dimensions: {
     width: number
@@ -57,6 +63,9 @@ export interface ElectronAPI {
   openExternal: (url: string) => Promise<void>
   setUndetectable: (state: boolean) => Promise<{ success: boolean; error?: string }>
   getUndetectable: () => Promise<boolean>
+  getWindowsVisibility: () => Promise<WindowsVisibility>
+  setKeepTrayIcon: (enabled: boolean) => Promise<void>
+  onWindowsVisibilityChanged: (callback: (state: WindowsVisibility) => void) => () => void
   setOverlayMousePassthrough: (enabled: boolean) => Promise<{ success: boolean }>
   toggleOverlayMousePassthrough: () => Promise<{ success: boolean; enabled: boolean }>
   getOverlayMousePassthrough: () => Promise<boolean>

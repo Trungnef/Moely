@@ -180,6 +180,7 @@ export class PersonaEngine {
             const uploadedAt = new Date().toISOString();
             this.db.setAppState(APP_STATE_KEYS.resumeId, id);
             this.db.setAppState(APP_STATE_KEYS.resume, JSON.stringify({ id, filePath, content, uploadedAt }));
+            this.resetNegotiation();
             this.persistResumeDocument(id, filePath, content, uploadedAt);
             this.setMode(true);
             await this.refreshProfileFromStored();
@@ -197,6 +198,8 @@ export class PersonaEngine {
             const uploadedAt = new Date().toISOString();
             this.db.setAppState(APP_STATE_KEYS.jdId, id);
             this.db.setAppState(APP_STATE_KEYS.jd, JSON.stringify({ id, filePath, content, uploadedAt }));
+            this.db.deleteAppState(APP_STATE_KEYS.companyDossier);
+            this.resetNegotiation();
             this.persistJobDescriptionDocument(id, filePath, content, uploadedAt);
             await this.refreshProfileFromStored();
             return { success: true };
@@ -264,6 +267,7 @@ export class PersonaEngine {
         this.db.deleteAppState(APP_STATE_KEYS.resume);
         this.db.deleteAppState(APP_STATE_KEYS.resumeId);
         this.db.deleteAppState(APP_STATE_KEYS.profile);
+        this.resetNegotiation();
         this.deleteExplicitDocument('resumes', resumeId);
         this.clearResumeNodes();
         this.setMode(false);

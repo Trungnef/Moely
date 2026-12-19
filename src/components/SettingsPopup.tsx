@@ -2,12 +2,15 @@ import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { MessageSquare, Link, Camera, Zap, Heart, User } from 'lucide-react';
 import { useShortcuts } from '../hooks/useShortcuts';
 import { useResolvedTheme } from '../hooks/useResolvedTheme';
-import { UNDETECTABLE_DESCRIPTION, useUndetectable } from '../hooks/useUndetectable';
+import { useUndetectable } from '../hooks/useUndetectable';
 
 const SettingsPopup = () => {
     const { shortcuts } = useShortcuts();
     const isLightTheme = useResolvedTheme() === 'light';
-    const { isUndetectable, canToggle, isBusy, error: undetectableError, toggleUndetectable } = useUndetectable();
+    const {
+        isUndetectable, canToggle, isBusy, error: undetectableError, toggleUndetectable,
+        description: undetectableDescription, shortcutWarning,
+    } = useUndetectable();
     const [useGroqFastText, setUseGroqFastText] = useState(() => {
         return localStorage.getItem('natively_groq_fast_text') === 'true';
     });
@@ -39,25 +42,27 @@ const SettingsPopup = () => {
 
     // Load Initial Data and refresh on focus
     useEffect(() => {
-        loadCredentials();
-        const handleFocus = () => loadCredentials();
-        window.addEventListener('focus', handleFocus);
-
-        // Load profile status
+        let generation = 0;
         const loadProfile = async () => {
+            const request = ++generation;
             try {
-                // @ts-ignore
                 const status = await window.electronAPI?.profileGetStatus?.();
-                if (status) {
+                if (status && request === generation) {
                     setHasProfile(status.hasProfile);
                     setProfileMode(status.profileMode);
                 }
             } catch (e) { console.warn('[SettingsPopup] Failed to load profile/premium status:', e); }
 
         };
-        loadProfile();
-
-        return () => window.removeEventListener('focus', handleFocus);
+        const handleFocus = () => { void loadCredentials(); void loadProfile(); };
+        handleFocus();
+        window.addEventListener('focus', handleFocus);
+        const off = window.electronAPI?.onInterviewPresetApplied?.(loadProfile);
+        return () => {
+            generation++;
+            off?.();
+            window.removeEventListener('focus', handleFocus);
+        };
     }, []);
 
     useEffect(() => {
@@ -190,7 +195,7 @@ const SettingsPopup = () => {
                         aria-busy={isBusy}
                         disabled={!canToggle}
                         onClick={toggleUndetectable}
-                        title={UNDETECTABLE_DESCRIPTION}
+                        title={undetectableDescription}
                         className={`w-[30px] h-[18px] rounded-full p-[1.5px] transition-all duration-300 ease-spring active:scale-[0.92] cursor-pointer disabled:cursor-default disabled:opacity-60 focus-visible:ring-2 focus-visible:ring-accent-primary ${isUndetectable
                             ? (isLightTheme ? 'bg-slate-900 shadow-[0_2px_8px_rgba(15,23,42,0.18)]' : 'bg-white shadow-[0_2px_8px_rgba(255,255,255,0.2)]')
                             : defaultToggleTrackClass}`}
@@ -199,6 +204,7 @@ const SettingsPopup = () => {
                     </button>
                 </div>
                 {undetectableError && <p role="alert" className="px-3 pb-2 text-xs text-red-500">{undetectableError}</p>}
+                {shortcutWarning && <p role="status" className={`px-3 pb-2 text-xs ${labelInactiveClass}`}>{shortcutWarning}</p>}
 
 
                 {/* Groq (Fast Text) Toggle — enabled with Groq key OR Natively API key */}
@@ -288,17 +294,19 @@ const SettingsPopup = () => {
                                 className={`w-3.5 h-3.5 transition-colors ${profileMode ? 'text-accent-primary' : iconInactiveClass}`}
                                 fill={profileMode ? "currentColor" : "none"}
                             />
-                            <span className={`text-[12px] font-medium transition-colors ${profileMode ? (isLightTheme ? 'text-slate-950' : 'text-white') : labelInactiveClass}`}>Profile Mode</span>
+                            <span className={`text-[12px] font-medium transition-colors ${profileMode ? (isLightTheme ? 'text-slate-950' : 'text-white') : labelInactiveClass}`}>Job documents</span>
                         </div>
                         <button
                             onClick={async () => {
                                 const newState = !profileMode;
-                                setProfileMode(newState);
                                 try {
-                                    // @ts-ignore
-                                    await window.electronAPI?.profileSetMode?.(newState);
+                                    const result = await window.electronAPI.profileSetMode(newState);
+                                    if (result.success) setProfileMode(newState);
                                 } catch (e) { console.error(e); }
                             }}
+                            role="switch"
+                            aria-checked={profileMode}
+                            aria-label="Use job documents in answers"
                             className={`w-[30px] h-[18px] rounded-full p-[1.5px] transition-all duration-300 ease-spring active:scale-[0.92] ${profileMode ? 'bg-accent-primary shadow-[0_2px_10px_rgba(var(--color-accent-primary),0.3)]' : defaultToggleTrackClass}`}
                         >
                             <div className={`w-[15px] h-[15px] rounded-full transition-transform duration-300 ease-spring ${toggleKnobClass} ${profileMode ? 'translate-x-[12px]' : 'translate-x-0'}`} />

@@ -4,7 +4,7 @@ import ModesSettings from './ModesSettings';
 
 type FeaturesHubProps = {
   onClose: () => void;
-  onOpenProfile: () => void;
+  onOpenProfile: (profileId?: string) => void;
   onOpenNativelyAPI?: () => void;
 };
 
@@ -25,7 +25,7 @@ const FEATURES: Feature[] = [
   {
     id: 'modes',
     title: 'Modes',
-    description: 'What the AI does in a conversation: job or scholarship interview, meeting, lecture, translation… Each mode has its own instructions and files.',
+    description: 'Manage conversation templates, instructions and reference files.',
     icon: Layers,
     panel: (props) => (
       <ModesSettings
@@ -39,7 +39,7 @@ const FEATURES: Feature[] = [
   {
     id: 'interview-profiles',
     title: 'Interview profiles',
-    description: 'Who you answer as: job profiles with their own CV & JD, scholarship profiles with their own documents.',
+    description: 'Manage job and scholarship profiles.',
     icon: UserSearch,
     open: (props) => props.onOpenProfile(),
   },
@@ -80,7 +80,6 @@ export default function FeaturesHub(props: FeaturesHubProps) {
               </button>
             );
           })}
-          <p className="mt-auto px-2 pb-1 text-[10px] leading-relaxed text-text-tertiary">More tools will appear here as they are added.</p>
         </nav>
         <div className="flex-1 min-w-0 min-h-0">
           {selected.panel?.(props)}

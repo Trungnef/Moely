@@ -109,6 +109,11 @@ export class InterviewPresetManager {
         return this.db().getAppState(ACTIVE_KEY) || null;
     }
 
+    public isScholarshipActive(): boolean {
+        const id = this.getActiveId();
+        return !!id && this.list().some(p => p.id === id && p.kind === 'scholarship');
+    }
+
     private persist(presets: InterviewPreset[]): void {
         this.db().setAppState(STORE_KEY, JSON.stringify(presets));
     }
@@ -121,7 +126,7 @@ export class InterviewPresetManager {
             name: (p.name || 'Untitled preset').trim().slice(0, 80),
             kind,
             modeId: p.modeId ?? null,
-            useProfile: p.useProfile !== false,
+            useProfile: kind !== 'scholarship' && p.useProfile !== false,
             customNotes: String(p.customNotes ?? '').slice(0, MAX_NOTES),
             sttLanguage: p.sttLanguage || 'english-us',
             sttLanguageInterviewer: p.sttLanguageInterviewer ?? '',
@@ -276,10 +281,13 @@ export class InterviewPresetManager {
      */
     public snapshotActiveJobPersona(): void {
         const activeId = this.getActiveId();
-        const active = activeId ? this.list().find(p => p.id === activeId) : undefined;
+        const profiles = this.list();
+        const active = activeId ? profiles.find(p => p.id === activeId) : undefined;
         if (!active || active.kind === 'scholarship') return;
         const persona = PersonaEngine.getInstance().exportState();
-        this.persist(this.list().map(p => p.id === active.id ? { ...p, persona } : p));
+        // Uploading or removing a CV also changes the live document preference.
+        const useProfile = this.db().getAppState(PERSONA_MODE_KEY) === '1';
+        this.persist(profiles.map(p => p.id === active.id ? { ...p, persona, useProfile } : p));
     }
 
     /**

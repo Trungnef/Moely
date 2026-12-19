@@ -909,12 +909,11 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         if (isExpanded) {
             window.electronAPI.showWindow(isStealthRef.current);
             isStealthRef.current = false; // Reset back to default
-        } else {
-            // Slight delay to allow animation to clean up if needed, though immediate is safer for click-through
-            // Using setTimeout to ensure the render cycle completes first
-            // Increased to 400ms to allow "contract to bottom" exit animation to finish
-            setTimeout(() => window.electronAPI.hideWindow(), 400);
+            return;
         }
+        // Finish the exit animation unless the overlay reopens or unmounts first.
+        const hideTimer = window.setTimeout(() => window.electronAPI.hideWindow(), 400);
+        return () => window.clearTimeout(hideTimer);
     }, [isExpanded]);
 
     // Keyboard shortcut to toggle expanded state (via Main Process)

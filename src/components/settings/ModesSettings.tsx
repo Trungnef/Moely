@@ -41,7 +41,7 @@ type ModesSettingsProps = {
   isLoaded?: boolean;
   isTrialActive?: boolean;
   onOpenNativelyAPI?: () => void;
-  onOpenProfile?: () => void;
+  onOpenProfile?: (profileId?: string) => void;
   /** Inside the Features panel, which has its own title bar and close button. */
   embedded?: boolean;
 };
@@ -82,7 +82,8 @@ export default function ModesSettings({ onClose, onOpenProfile, embedded }: Mode
       ]);
       const normalized = (rows || []).map(normalizeMode);
       setModes(normalized);
-      setProfiles((presetRes?.presets || []).map(p => ({ id: p.id, name: p.name, kind: p.kind, modeId: p.modeId })));
+      const owners = (presetRes?.presets || []).map(p => ({ id: p.id, name: p.name, kind: p.kind, modeId: p.modeId }));
+      setProfiles(owners.sort((a, b) => Number(b.id === presetRes?.activeId) - Number(a.id === presetRes?.activeId)));
       const active = normalized.find((mode) => mode.isActive) || (await window.electronAPI?.modesGetActive?.());
       const nextActiveId = active?.id || null;
       setActiveId(nextActiveId);
@@ -162,7 +163,7 @@ export default function ModesSettings({ onClose, onOpenProfile, embedded }: Mode
     const result = await window.electronAPI?.modesSetActive?.(id);
     if (result?.success) {
       setActiveId(id);
-      setNotice(result.profile ? `Switched to the "${result.profile.name}" profile (its notes, languages and key terms came along).` : '');
+      setNotice(result.profile ? `Using ${result.profile.name}.` : '');
       if (result.profile) setTimeout(() => setNotice(''), 4000);
       await loadModes();
     } else {
@@ -247,7 +248,6 @@ export default function ModesSettings({ onClose, onOpenProfile, embedded }: Mode
                     <GroupIcon size={11} /> {group.title}
                   </div>
                   {items.map((mode) => {
-                    const owners = ownersOf(mode.id);
                     return (
                       <button
                         key={mode.id}
@@ -259,7 +259,7 @@ export default function ModesSettings({ onClose, onOpenProfile, embedded }: Mode
                           {activeId === mode.id && <Check size={13} className="text-emerald-400 shrink-0" />}
                         </div>
                         <div className="text-[10px] text-text-tertiary mt-1 truncate">
-                          {owners.length > 0 ? `Profile: ${owners.map(p => p.name).join(', ')}` : templateLabel(mode.templateType || 'general')} · {mode.referenceFileCount || 0} files
+                          {templateLabel(mode.templateType || 'general')} · {mode.referenceFileCount || 0} files
                         </div>
                       </button>
                     );
@@ -282,21 +282,16 @@ export default function ModesSettings({ onClose, onOpenProfile, embedded }: Mode
                 if (owners.length === 0) return null;
                 const scholarship = owners.some(p => p.kind === 'scholarship');
                 return (
-                  <div className="rounded-lg border border-accent-primary/25 bg-accent-primary/5 px-4 py-3 flex items-start justify-between gap-3">
-                    <div className="text-xs leading-relaxed">
-                      <div className="font-semibold text-text-primary flex items-center gap-1.5">
-                        {scholarship ? <GraduationCap size={13} /> : <Briefcase size={13} />}
-                        Used by {owners.length === 1 ? 'the profile' : 'the profiles'} {owners.map(p => `"${p.name}"`).join(', ')}
-                      </div>
-                      <div className="text-text-secondary mt-0.5">
-                        {scholarship
-                          ? 'Instructions and files here are that scholarship profile’s. Using this mode switches the whole profile.'
-                          : 'Job profiles answer with this mode plus the CV & JD in Profile Intelligence. Using it switches to your job profile.'}
-                      </div>
+                  <div className="flex items-center justify-between gap-3 text-xs">
+                    <div className="flex items-center gap-2 text-text-secondary min-w-0">
+                      {scholarship ? <GraduationCap size={14} className="shrink-0" /> : <Briefcase size={14} className="shrink-0" />}
+                      <span className="truncate" title={owners.map(p => p.name).join(', ')}>
+                        {owners.length === 1 ? 'Linked to ' + owners[0].name : 'Shared by ' + owners.length + ' profiles'}
+                      </span>
                     </div>
                     {onOpenProfile && (
-                      <button onClick={onOpenProfile} className="shrink-0 h-8 px-3 rounded-lg border border-border-subtle text-text-secondary hover:text-text-primary hover:bg-bg-main text-xs font-medium flex items-center gap-1">
-                        Manage profile <ArrowUpRight size={12} />
+                      <button onClick={() => onOpenProfile(owners[0].id)} className="shrink-0 h-8 px-3 rounded-lg border border-border-subtle text-text-secondary hover:text-text-primary hover:bg-bg-main text-xs font-medium flex items-center gap-1">
+                        {owners.length === 1 ? 'Manage profile' : 'Manage profiles'} <ArrowUpRight size={12} />
                       </button>
                     )}
                   </div>

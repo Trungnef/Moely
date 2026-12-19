@@ -29,7 +29,7 @@ export class WindowHelper {
   private currentWindowMode: 'launcher' | 'overlay' = 'launcher'
 
   private appState: AppState
-  private contentProtection: boolean = false
+  private isUndetectable: boolean = false
   private opacityTimeout: NodeJS.Timeout | null = null
 
   // Constants
@@ -61,18 +61,17 @@ export class WindowHelper {
     return screen.getPrimaryDisplay().workArea
   }
 
-  public setContentProtection(enable: boolean): void {
-    this.contentProtection = enable
-    this.applyContentProtection(enable)
-  }
-
-  private applyContentProtection(enable: boolean): void {
-    const windows = [this.launcherWindow, this.overlayWindow]
-    windows.forEach(win => {
-      if (win && !win.isDestroyed()) {
-        win.setContentProtection(enable);
-      }
-    });
+  public setUndetectable(enable: boolean): void {
+    this.isUndetectable = enable
+    const launcher = this.launcherWindow
+    if (launcher && !launcher.isDestroyed()) {
+      launcher.setContentProtection(enable)
+      if (process.platform === 'win32') launcher.setSkipTaskbar(enable)
+    }
+    // The overlay always skips the taskbar, even in normal mode.
+    if (this.overlayWindow && !this.overlayWindow.isDestroyed()) {
+      this.overlayWindow.setContentProtection(enable)
+    }
   }
 
   public setWindowDimensions(width: number, height: number): void {
@@ -190,6 +189,7 @@ export class WindowHelper {
         webSecurity: !isDev, // DEBUG: Disable web security only in dev
       },
       show: false, // DEBUG: Force show -> Fixed white screen, now relies on ready-to-show
+      skipTaskbar: process.platform === 'win32' && this.isUndetectable,
       // Platform-specific frame settings
       ...(isMac
         ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 14, y: 14 } }
@@ -246,7 +246,7 @@ export class WindowHelper {
       return;
     }
 
-    this.launcherWindow.setContentProtection(this.contentProtection)
+    this.launcherWindow.setContentProtection(this.isUndetectable)
 
     this.launcherWindow.loadURL(`${startUrl}?window=launcher`)
       .then(() => console.log('[WindowHelper] loadURL success'))
@@ -301,7 +301,7 @@ export class WindowHelper {
     }
 
     this.overlayWindow = new BrowserWindow(overlaySettings)
-    this.overlayWindow.setContentProtection(this.contentProtection)
+    this.overlayWindow.setContentProtection(this.isUndetectable)
 
     // Register the overlay as the sole recipient of CGEventTap captured-key
     // broadcasts. Without this, captured keystrokes fan out to ALL windows
@@ -382,6 +382,21 @@ export class WindowHelper {
   private setupWindowListeners(): void {
     if (!this.launcherWindow) return
 
+    if (process.platform === 'win32') {
+      for (const win of [this.launcherWindow, this.overlayWindow]) {
+        if (!win) continue;
+        win.on('hide', () => {
+          if (this.getMainWindow() === win) this.cancelPendingShow();
+        });
+        win.on('restore', () => {
+          // Windows may have minimized the window during the initial 60 ms delay.
+          if (this.getMainWindow() === win && !this.opacityTimeout && win.getOpacity() === 0) {
+            win.setOpacity(1);
+          }
+        });
+      }
+    }
+
     // Suppress Windows system context menu on right-click (title bar)
     this.launcherWindow.on('system-context-menu', (e, point) => {
       e.preventDefault();
@@ -427,6 +442,7 @@ export class WindowHelper {
     }
 
     this.launcherWindow.on("closed", () => {
+      this.cancelPendingShow();
       this.launcherWindow = null
       // If launcher closes, we should probably quit app or close overlay
       if (this.overlayWindow && !this.overlayWindow.isDestroyed()) {
@@ -500,6 +516,11 @@ export class WindowHelper {
   public getOverlayWindow(): BrowserWindow | null { return this.overlayWindow }
   public getCurrentWindowMode(): 'launcher' | 'overlay' { return this.currentWindowMode }
 
+  // The overlay renderer also mounts and finishes animations while the launcher is active.
+  public isInactiveOverlaySender(sender: Electron.WebContents): boolean {
+    return this.currentWindowMode !== 'overlay' && sender === this.overlayWindow?.webContents;
+  }
+
   // Clears the remembered overlay position so the next switchToOverlay() call
   // opens at the default centered position (called on new meeting start).
   public resetOverlayPosition(): void {
@@ -520,6 +541,11 @@ export class WindowHelper {
   }
 
   public isVisible(): boolean {
+    // Windows can minimize or restore a window without going through our controls.
+    if (process.platform === 'win32') {
+      const win = this.getMainWindow()
+      return !!win && !win.isDestroyed() && win.isVisible() && !win.isMinimized()
+    }
     return this.isWindowVisible
   }
 
@@ -529,6 +555,7 @@ export class WindowHelper {
   }
 
   public hideMainWindow(): void {
+    this.cancelPendingShow();
     // Set opacity to 0 immediately so the window vanishes without triggering
     // the macOS hide animation (same pattern as switchToLauncher / switchToOverlay).
     // This prevents the brief black/white frame flash before screenshots.
@@ -612,7 +639,7 @@ export class WindowHelper {
   }
 
   public toggleMainWindow(): void {
-    if (this.isWindowVisible) {
+    if (this.isVisible()) {
       this.hideMainWindow()
     } else {
       // Always show without stealing focus — Natively is a ghost overlay.
@@ -640,7 +667,27 @@ export class WindowHelper {
 
   // --- Swapping Logic ---
 
+  private cancelPendingShow(): void {
+    if (this.opacityTimeout) clearTimeout(this.opacityTimeout);
+    this.opacityTimeout = null;
+  }
+
+  private showProtectedWindow(win: BrowserWindow, inactive?: boolean): void {
+    // Give Windows time to apply capture protection before displaying the first frame.
+    win.setOpacity(0);
+    if (inactive) win.showInactive(); else win.show();
+    win.setContentProtection(true);
+    this.opacityTimeout = setTimeout(() => {
+      this.opacityTimeout = null;
+      if (win !== this.getMainWindow() || win.isDestroyed() || !win.isVisible() || win.isMinimized()) return;
+      win.setOpacity(1);
+      if (win === this.overlayWindow) win.setAlwaysOnTop(true, 'screen-saver');
+      if (!inactive) win.focus();
+    }, 60);
+  }
+
   public switchToOverlay(inactive?: boolean): void {
+    this.cancelPendingShow();
     console.log(`[WindowHelper] Switching to OVERLAY (inactive: ${!!inactive})`);
     this.currentWindowMode = 'overlay';
     KeybindManager.getInstance().setMode('overlay'); // Adapted from public PR #123 — verify premium interaction
@@ -650,6 +697,7 @@ export class WindowHelper {
 
     // Show Overlay FIRST
     if (this.overlayWindow && !this.overlayWindow.isDestroyed()) {
+      if (process.platform === 'win32' && this.overlayWindow.isMinimized()) this.overlayWindow.restore();
       const currentBounds = this.overlayWindow.getBounds();
       const savedBounds = this.overlayBounds
         ? {
@@ -678,26 +726,12 @@ export class WindowHelper {
       this.overlayBounds = this.overlayWindow.getBounds();
 
       // Restore opacity before showing (it may have been zeroed by hideMainWindow).
-      if (process.platform === 'win32' && this.contentProtection) {
-        // Opacity Shield: Show at 0 opacity first to prevent frame leak
-        this.overlayWindow.setOpacity(0);
-        if (inactive) this.overlayWindow.showInactive(); else this.overlayWindow.show();
-        this.overlayWindow.setContentProtection(true);
-        // Small delay to ensure Windows DWM processes the flag before making it opaque
-
-        if (this.opacityTimeout) clearTimeout(this.opacityTimeout);
-        this.opacityTimeout = setTimeout(() => {
-          if (this.overlayWindow && !this.overlayWindow.isDestroyed()) {
-            this.overlayWindow.setOpacity(1);
-            // Re-assert z-order on Windows — DWM can silently demote the HWND after hide/show
-            this.overlayWindow.setAlwaysOnTop(true, 'screen-saver');
-            if (!inactive) this.overlayWindow.focus();
-          }
-        }, 60);
+      if (process.platform === 'win32' && this.isUndetectable) {
+        this.showProtectedWindow(this.overlayWindow, inactive);
       } else {
         // Restore opacity (may have been zeroed pre-screenshot by hideMainWindow)
         this.overlayWindow.setOpacity(1);
-        this.overlayWindow.setContentProtection(this.contentProtection);
+        this.overlayWindow.setContentProtection(this.isUndetectable);
         // Re-assert z-order BEFORE show on Windows — DWM processes setAlwaysOnTop
         // synchronously, so calling it before show() ensures the window lands at the
         // correct z-level on first paint. Calling it after focus() would leave a brief
@@ -721,29 +755,20 @@ export class WindowHelper {
   }
 
   public switchToLauncher(inactive?: boolean): void {
+    this.cancelPendingShow();
     console.log(`[WindowHelper] Switching to LAUNCHER (inactive: ${!!inactive})`);
     this.currentWindowMode = 'launcher';
     KeybindManager.getInstance().setMode('launcher'); // Adapted from public PR #123 — verify premium interaction
 
     // Show Launcher FIRST
     if (this.launcherWindow && !this.launcherWindow.isDestroyed()) {
-      if (process.platform === 'win32' && this.contentProtection) {
-        // Opacity Shield: Show at 0 opacity first
-        this.launcherWindow.setOpacity(0);
-        if (inactive) this.launcherWindow.showInactive(); else this.launcherWindow.show();
-        this.launcherWindow.setContentProtection(true);
-
-        if (this.opacityTimeout) clearTimeout(this.opacityTimeout);
-        this.opacityTimeout = setTimeout(() => {
-          if (this.launcherWindow && !this.launcherWindow.isDestroyed()) {
-            this.launcherWindow.setOpacity(1);
-            if (!inactive) this.launcherWindow.focus();
-          }
-        }, 60);
+      if (process.platform === 'win32' && this.launcherWindow.isMinimized()) this.launcherWindow.restore();
+      if (process.platform === 'win32' && this.isUndetectable) {
+        this.showProtectedWindow(this.launcherWindow, inactive);
       } else {
         // Restore opacity (may have been zeroed pre-screenshot by hideMainWindow)
         this.launcherWindow.setOpacity(1);
-        this.launcherWindow.setContentProtection(this.contentProtection);
+        this.launcherWindow.setContentProtection(this.isUndetectable);
         if (inactive) this.launcherWindow.showInactive(); else this.launcherWindow.show();
         if (!inactive) this.launcherWindow.focus();
       }
@@ -800,7 +825,12 @@ export class WindowHelper {
   public minimizeWindow(): void {
     const win = this.launcherWindow;
     if (!win || win.isDestroyed()) return;
-    if (this.opacityTimeout) clearTimeout(this.opacityTimeout);
+    this.cancelPendingShow();
+    // With no taskbar button, let the visibility shortcut bring it back in one press.
+    if (process.platform === 'win32' && this.isUndetectable) {
+      this.hideMainWindow();
+      return;
+    }
     win.minimize();
   }
 
@@ -817,7 +847,7 @@ export class WindowHelper {
   public closeWindow(): void {
     const win = this.launcherWindow;
     if (!win || win.isDestroyed()) return;
-    if (this.opacityTimeout) clearTimeout(this.opacityTimeout);
+    this.cancelPendingShow();
     // On Windows/Linux the 'close' event listener intercepts this
     // and hides to tray unless the app is actually quitting.
     win.close();

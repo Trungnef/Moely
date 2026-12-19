@@ -13,7 +13,7 @@ import { FeatureSpotlight } from './FeatureSpotlight';
 import { analytics } from '../lib/analytics/analytics.service'; // Added analytics import
 import { useShortcuts } from '../hooks/useShortcuts';
 import { useResolvedTheme } from '../hooks/useResolvedTheme';
-import { UNDETECTABLE_DESCRIPTION, useUndetectable } from '../hooks/useUndetectable';
+import { useUndetectable } from '../hooks/useUndetectable';
 import { isMac } from '../utils/platformUtils';
 import WindowControls from './WindowControls';
 
@@ -81,7 +81,10 @@ const formatTime = (dateStr: string) => {
 
 const Launcher: React.FC<LauncherProps> = ({ onStartMeeting, onOpenSettings, onOpenProfile, onOpenModes, onPageChange, ollamaPullStatus = 'idle', ollamaPullPercent = 0, ollamaPullMessage = '' }) => {
     const [meetings, setMeetings] = useState<Meeting[]>([]);
-    const { isUndetectable, canToggle, isBusy, error: undetectableError, toggleUndetectable } = useUndetectable();
+    const {
+        isUndetectable, canToggle, isBusy, error: undetectableError, toggleUndetectable,
+        description: undetectableDescription, shortcutWarning,
+    } = useUndetectable();
     const [isMeetingActive, setIsMeetingActive] = useState(false);
     const [selectedMeeting, setSelectedMeeting] = useState<Meeting | null>(null);
     const [upcomingEvents, setUpcomingEvents] = useState<any[]>([]);
@@ -453,19 +456,12 @@ const Launcher: React.FC<LauncherProps> = ({ onStartMeeting, onOpenSettings, onO
                                         </div>
                                         <div className="flex-1 pt-[2px]">
                                             <h3 className="text-[14px] font-semibold tracking-[-0.015em] mb-1 flex items-center gap-2">
-                                                <span className={isLight ? 'text-slate-900' : 'text-slate-100'}>Profile Intel</span>
-                                                <span className={`text-[10px] font-medium px-1.5 py-[1px] rounded-[5px] ${
-                                                    isLight
-                                                    ? 'bg-blue-50 text-blue-600 border border-blue-100/50'
-                                                    : 'bg-blue-500/10 text-blue-400'
-                                                }`}>
-                                                    Beta
-                                                </span>
+                                                <span className={isLight ? 'text-slate-900' : 'text-slate-100'}>Profile Intelligence</span>
                                             </h3>
                                             <p className={`text-[12px] leading-[1.35] mb-3.5 tracking-[-0.01em] ${
                                                 isLight ? 'text-slate-500' : 'text-slate-400'
                                             }`}>
-                                                Manage your persona, career history, and active job description.
+                                                Switch between job and scholarship profiles, each with its own documents and settings.
                                             </p>
                                             <div className="flex justify-end gap-1.5 isolate">
                                                 <button 
@@ -680,7 +676,7 @@ const Launcher: React.FC<LauncherProps> = ({ onStartMeeting, onOpenSettings, onO
                                                 aria-busy={isBusy}
                                                 disabled={!canToggle}
                                                 onClick={handleToggleUndetectable}
-                                                title={UNDETECTABLE_DESCRIPTION}
+                                                title={undetectableDescription}
                                                 className={`flex shrink-0 items-center gap-3 border rounded-full px-3 py-1.5 min-w-[140px] transition-colors cursor-pointer disabled:cursor-default disabled:opacity-60 focus-visible:ring-2 focus-visible:ring-accent-primary ${isLight ? 'bg-bg-elevated border-border-muted shadow-sm' : 'bg-[#101011] border-border-muted'}`}
                                             >
                                                 {!isUndetectable ? (
@@ -834,6 +830,7 @@ const Launcher: React.FC<LauncherProps> = ({ onStartMeeting, onOpenSettings, onO
                                         </motion.button>
                                     </div>
                                     {undetectableError && <p role="alert" className="text-xs text-red-500">{undetectableError}</p>}
+                                    {shortcutWarning && <p role="status" className="text-xs text-text-primary">{shortcutWarning}</p>}
 
                                     {/* 2. Hero Section Cards */}
                                     <div className="grid grid-cols-1 md:grid-cols-3 gap-3 h-[198px]">

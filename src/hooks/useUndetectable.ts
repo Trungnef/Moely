@@ -1,13 +1,58 @@
 import { useEffect, useRef, useState } from 'react';
+import type { WindowsVisibility } from '../types/electron';
+import { acceleratorToKeys } from '../utils/keyboardUtils';
+import { isWindows } from '../utils/platformUtils';
 
-export const UNDETECTABLE_DESCRIPTION = 'Uses system screen capture protection on Windows and macOS. Some screen-sharing apps can still capture Natively windows.';
+function describeVisibility(visibility: WindowsVisibility | null) {
+    if (!isWindows) return 'Uses system screen capture protection on Windows and macOS. Some screen-sharing apps can still capture Natively windows.';
+    const hidden = visibility && !visibility.keepTrayIcon ? 'taskbar button and tray icon' : 'taskbar button';
+    const shortcut = visibility?.available ? ` Press ${acceleratorToKeys(visibility.accelerator).join('+')} to show or hide Natively.` : '';
+    return `Hides the ${hidden}.${shortcut} Screen capture protection may not work with every sharing app.`;
+}
 
 export function useUndetectable() {
     const [isUndetectable, setIsUndetectable] = useState<boolean | null>(null);
     const [isUpdating, setIsUpdating] = useState(false);
+    const [visibility, setVisibility] = useState<WindowsVisibility | null>(null);
     const [error, setError] = useState<string | null>(null);
     const changeVersion = useRef(0);
     const updating = useRef(false);
+
+    useEffect(() => {
+        if (!isWindows) return;
+        const api = window.electronAPI;
+        if (!api?.getWindowsVisibility || !api.onWindowsVisibilityChanged) return;
+        let acceptInitial = true;
+        const unsubscribe = api.onWindowsVisibilityChanged(state => {
+            acceptInitial = false;
+            setVisibility(state);
+        });
+        api.getWindowsVisibility().then(state => {
+            if (acceptInitial) setVisibility(state);
+        }).catch(() => {
+            if (acceptInitial) setError('Could not load tray and shortcut settings.');
+        });
+        return () => {
+            acceptInitial = false;
+            unsubscribe();
+        };
+    }, []);
+
+    const setKeepTrayIcon = async (enabled: boolean) => {
+        if (!visibility || updating.current) return;
+        updating.current = true;
+        setIsUpdating(true);
+        setError(null);
+        try {
+            // The main process broadcasts the saved preference to all windows.
+            await window.electronAPI.setKeepTrayIcon(enabled);
+        } catch {
+            setError('Could not save the tray icon setting. Try again.');
+        } finally {
+            updating.current = false;
+            setIsUpdating(false);
+        }
+    };
 
     useEffect(() => {
         const api = window.electronAPI;
@@ -66,8 +111,26 @@ export function useUndetectable() {
         }
     };
 
+    const shortcutIssue = visibility && !visibility.available
+        ? visibility.accelerator
+            ? `${acceleratorToKeys(visibility.accelerator).join('+')} is unavailable.`
+            : 'Toggle Visibility has no shortcut.'
+        : null;
+    const recoveryHint = visibility?.keepTrayIcon
+        ? 'Double-click the tray icon to reopen Natively.'
+        : 'Launch Natively again to reopen the window.';
+    const shortcutWarning = isUndetectable && shortcutIssue
+        ? `${shortcutIssue} ${recoveryHint} Change the shortcut in Settings → Keybinds.`
+        : null;
+
     return {
         isUndetectable,
+        description: describeVisibility(visibility),
+        shortcutIssue,
+        recoveryHint,
+        shortcutWarning,
+        keepTrayIcon: visibility?.keepTrayIcon,
+        setKeepTrayIcon,
         canToggle: isUndetectable !== null && !isUpdating,
         isBusy: isUpdating || (isUndetectable === null && !error),
         error,

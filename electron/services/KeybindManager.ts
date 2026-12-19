@@ -61,6 +61,7 @@ export class KeybindManager {
     private filePath: string;
     private windowHelper: any; // Type avoided for circular dep, passed in init
     private onUpdateCallbacks: (() => void)[] = [];
+    private visibilityShortcutAvailable = false;
     private onShortcutTriggeredCallbacks: ((actionId: string) => void)[] = [];
     private activeMode: 'launcher' | 'overlay' = 'launcher';
     private healthCheckTimer: NodeJS.Timeout | null = null;
@@ -208,6 +209,27 @@ export class KeybindManager {
         return this.keybinds.get(id)?.accelerator;
     }
 
+    public getVisibilityShortcut() {
+        return {
+            accelerator: this.getKeybind('general:toggle-visibility')?.trim() ?? '',
+            available: this.visibilityShortcutAvailable,
+        };
+    }
+
+    private refreshVisibilityShortcut(): void {
+        if (process.platform !== 'win32') return;
+        const { accelerator } = this.getVisibilityShortcut();
+        let available = false;
+        try {
+            available = !!accelerator && globalShortcut.isRegistered(accelerator);
+        } catch {
+            // Electron rejects malformed accelerators, including those in older settings.
+        }
+        if (available === this.visibilityShortcutAvailable) return;
+        this.visibilityShortcutAvailable = available;
+        this.onUpdateCallbacks.forEach(cb => cb());
+    }
+
     public getAllKeybinds(): KeybindConfig[] {
         return Array.from(this.keybinds.values());
     }
@@ -281,6 +303,7 @@ export class KeybindManager {
             }
         });
 
+        this.refreshVisibilityShortcut();
         this.updateMenu();
 
         // (Re-)start the health-check loop so it always reflects the current
@@ -305,10 +328,9 @@ export class KeybindManager {
             if (!this.shouldRegister(kb.id)) return;
 
             const acc = kb.accelerator.trim();
-            if (globalShortcut.isRegistered(acc)) return; // still alive — nothing to do
-
-            lost++;
             try {
+                if (globalShortcut.isRegistered(acc)) return;
+                lost++;
                 globalShortcut.register(acc, () => {
                     this.onShortcutTriggeredCallbacks.forEach(cb => cb(kb.id));
                 });
@@ -323,6 +345,7 @@ export class KeybindManager {
             }
         });
 
+        this.refreshVisibilityShortcut();
         if (lost > 0) {
             console.warn(`[KeybindManager] Health check: ${lost} shortcut(s) were dropped by OS, ${recovered} recovered.`);
         }

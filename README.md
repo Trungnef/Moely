@@ -671,13 +671,12 @@ This runs: Vite build → TypeScript compile → native module build → electro
 - Multiple screenshot support for multi-part problems
 - Smart fallback to Groq Llama 4 Scout if primary vision model fails
 
-### Premium Profile Intelligence
+### Profile Intelligence
 
-- **Custom Persona Modes**: Seamlessly switch between built-in personas (Technical Interview, Sales, Recruiting) or create your own custom modes tailored to any conversation.
-- **Reference Files & Custom Context**: Upload PDFs, DOCX files, or type custom instructions to give the AI real-time context on your specific situation.
-- **Job Description & Resume Context**: Natively understands your background and the role you're applying for to provide highly tailored, context-aware answers.
-- **Company Research**: Get instant intelligence and dossiers on the company you are interviewing with.
-- **Negotiation Assistance**: Real-time guidance and strategy during offer and salary negotiations.
+- Select a profile under **Job** or **Scholarship** to switch immediately. The check mark identifies the active profile. Use the pencil beside another profile to edit it without switching.
+- Select **+** to start a blank profile or copy an existing one. Use **Save changes** for notes, instructions and speech settings. Adding or removing files takes effect immediately.
+- Job profiles support CVs, job descriptions, company research and negotiation scripts. A job with its own mode can use separate instructions and reference files.
+- Scholarship profiles use their own documents and instructions. They do not use the job CV or job description.
 
 ### Contextual Actions
 
@@ -722,7 +721,8 @@ Natively understands that _listening_ to a meeting and _talking_ to an AI are di
 
 ### Advanced Privacy & Stealth
 
-- **Undetectable mode** enables system capture protection on Windows and macOS and hides the Dock icon on macOS.
+- **Undetectable mode** enables system capture protection on Windows and macOS. It hides the Windows taskbar button and tray icon by default, or the Dock icon on macOS. Pinned Windows shortcuts stay on the taskbar.
+- **Reopening Natively on Windows** is possible with Toggle Visibility (default `Ctrl+B`) or by launching Natively again from Start. Change the shortcut in Settings → Keybinds. For a backup, enable **Keep tray icon visible in Undetectable mode** in Settings → General and double-click the tray icon to reopen the window.
 - **Cross-window state sync** updates the Launcher and both Settings controls after Electron confirms the change.
 - **Process Disguise (Masquerading)** changes the app name and icon Natively uses.
 - **Security Hardening**: API keys are scrubbed from memory on app quit and credentials manager overwrites key data before disposal.
