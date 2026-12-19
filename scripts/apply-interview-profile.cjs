@@ -5,7 +5,8 @@
  * a dedicated Mode (custom instructions + reference files — .md/.txt, a CV / JD
  * as .pdf/.docx, slides as .pptx), custom notes, STT / answer languages, auto-answer settings and
  * STT keyterms, saved as an interview preset. Before changing the active setup the
- * script writes a backup that --restore can put back.
+ * script writes a backup that --restore can put back. presetKind "company" makes it a
+ * job profile (Job tab) that answers from its own Mode, not the CV / JD uploaded in the app.
  *
  * The app must be CLOSED (it caches credentials/settings in memory and would
  * overwrite these changes on exit). Requires `npm run build:electron` first.
@@ -153,11 +154,15 @@ app.whenReady().then(async () => {
         const presets = InterviewPresetManager.getInstance();
         const presetName = m.presetName || m.modeName;
         const existing = presets.list().find(p => p.name === presetName);
+        const kind = m.presetKind || 'other';
         const preset = presets.save({
             id: existing?.id,
             name: presetName,
-            kind: m.presetKind || 'other',
+            kind,
             modeId: mode.id,
+            // A new job pack answers from its own documents: it starts with no CV / JD of
+            // its own instead of taking over those of the job profile in use.
+            ...(kind !== 'scholarship' && !existing ? { persona: {} } : {}),
             useProfile: m.disableProfileMode ? false : (m.useProfile ?? db.getAppState('persona:mode') === '1'),
             customNotes: typeof m.customNotes === 'string' ? m.customNotes : db.getCustomNotes(),
             sttLanguage: m.sttLanguage || creds.getSttLanguage(),
@@ -173,12 +178,14 @@ app.whenReady().then(async () => {
 
         // ── Verify by reading back ──────────────────────────────────────────
         const MAX_FILE_CHARS = 12000, MAX_TOTAL_CHARS = 40000; // ModesManager limits
+        // The 40000 budget covers the documents only; the instructions are sent apart from it.
         const files = modes.getReferenceFiles(mode.id);
-        const total = files.reduce((n, f) => n + f.content.length, 0) + (m.customInstructionsFile ? read(m.customInstructionsFile).length : 0);
+        const total = files.reduce((n, f) => n + f.content.trim().length, 0);
+        const instructionChars = m.customInstructionsFile ? read(m.customInstructionsFile).length : 0;
         console.log(`\n✔ ${noActivate ? 'Updated' : 'Applied'} pack "${m.modeName}"`);
         console.log(`  Mode            : ${m.modeName} (${m.templateType || 'looking-for-work'})${noActivate ? '  — not activated' : '  — active'}`);
         console.log(`  Reference files : ${files.map(f => `${f.fileName} (${f.content.length} chars${f.content.length > MAX_FILE_CHARS ? ' ⚠ will be cut at 12000' : ''})`).join(', ')}`);
-        console.log(`  Context size    : ${total} chars${total > MAX_TOTAL_CHARS ? '  ⚠ over the 40000 limit, later files are cut' : ''}`);
+        console.log(`  Context size    : ${total} chars of documents${total > MAX_TOTAL_CHARS ? '  ⚠ over the 40000 limit, later files are cut' : ''}, plus ${instructionChars} chars of instructions`);
         console.log(`  STT language    : mic=${preset.sttLanguage}  interviewer=${preset.sttLanguageInterviewer || 'same as mic'}`);
         console.log(`  Answer language : ${preset.aiResponseLanguage}`);
         console.log(`  Profile mode    : ${preset.useProfile ? 'on' : 'off'}`);

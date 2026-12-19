@@ -173,6 +173,9 @@ export function InterviewProfilesPanel({ tab, onTabChange, onApplied }: {
     const active = presets.find(p => p.id === activeId) ?? null;
     const generalModeId = modes.find(m => m.id === GENERAL_MODE_ID)?.id ?? modes.find(m => m.templateType === 'general')?.id ?? null;
     const modeOf = (p: Preset) => modes.find(m => m.id === p.modeId);
+    /** A job profile with a Mode of its own (an interview pack): it answers from that Mode's instructions and documents. */
+    const hasOwnMode = (p: { kind: PresetKind; modeId: string | null }) =>
+        p.kind !== 'scholarship' && !!p.modeId && !!generalModeId && p.modeId !== generalModeId;
 
     // ── actions ──────────────────────────────────────────────────────────
     const apply = async (p: Preset) => {
@@ -215,7 +218,7 @@ export function InterviewProfilesPanel({ tab, onTabChange, onApplied }: {
             sttLanguageInterviewer: p.sttLanguageInterviewer, aiResponseLanguage: p.aiResponseLanguage,
             keyterms: p.sttKeyterms.join(', '),
         });
-        if (!isJob(p)) await loadFiles(p.modeId);
+        if (!isJob(p) || hasOwnMode(p)) await loadFiles(p.modeId);
     };
 
     const newJobProfile = async () => {
@@ -282,20 +285,24 @@ export function InterviewProfilesPanel({ tab, onTabChange, onApplied }: {
                 flash('ok', `"${created.preset.name}" is in use. ${draft.copyFrom ? 'Replace its JD (or CV) below.' : 'Upload its CV and JD below.'}`);
                 return;
             }
-            if (scholarship && draft.modeId) {
+            // A job profile with its own Mode keeps it, and its Profile Mode setting.
+            const ownMode = hasOwnMode(draft);
+            if ((scholarship || ownMode) && draft.modeId) {
                 // Keep a Mode's own name (e.g. "MEXT – JAIST Interview"); rename it along
                 // only when it was named after the profile.
                 const currentModeName = modes.find(m => m.id === draft.modeId)?.name;
                 const modeName = currentModeName && currentModeName !== draft.originalName ? currentModeName : name;
-                const r = await api?.modesUpdate?.(draft.modeId, { name: modeName, templateType: draft.templateType, customContext: draft.customContext });
+                const r = await api?.modesUpdate?.(draft.modeId, ownMode
+                    ? { customContext: draft.customContext }
+                    : { name: modeName, templateType: draft.templateType, customContext: draft.customContext });
                 if (r && !r.success) { flash('error', r.error || 'Could not save the instructions.'); return; }
             }
             const res = await api?.interviewPresetsSave?.({
                 id: draft.id,
                 name,
                 kind: draft.kind,
-                modeId: scholarship ? draft.modeId : (generalModeId ?? draft.modeId),
-                useProfile: !scholarship,
+                modeId: scholarship || ownMode ? draft.modeId : (generalModeId ?? draft.modeId),
+                useProfile: scholarship ? false : ownMode ? (presets.find(p => p.id === draft.id)?.useProfile ?? false) : true,
                 customNotes: draft.customNotes,
                 sttLanguage: draft.sttLanguage,
                 sttLanguageInterviewer: draft.sttLanguageInterviewer,
@@ -388,6 +395,57 @@ export function InterviewProfilesPanel({ tab, onTabChange, onApplied }: {
 
     const fileChars = files.reduce((n, f) => n + f.content.length, 0) + (draft?.customContext.length ?? 0);
 
+    // A Mode's own instructions and documents: every scholarship profile, and a job
+    // profile that has a Mode of its own (an interview pack).
+    const modeSections = draft && (
+        <>
+            <Section icon={ScrollText} title="How to answer" hint="Who is asking, voice, length and honesty rules. This is the profile's highest-priority instruction.">
+                <textarea
+                    className={`${fieldCls} min-h-[220px] resize-y font-mono text-[12px] leading-relaxed`}
+                    value={draft.customContext}
+                    onChange={e => setDraft({ ...draft, customContext: e.target.value })}
+                />
+            </Section>
+
+            <Section icon={FileText} title="Documents" hint={draft.kind === 'scholarship'
+                ? "This scholarship's own material, separate from your job CV: academic CV, research plan, presentation slides (speaker notes are read too), verified facts, expected questions. PDF, Word, PowerPoint, TXT or Markdown. Saved as soon as you add or remove one."
+                : "This job's own material: CV, job description, verified facts, expected questions. PDF, Word, PowerPoint, TXT or Markdown. Saved as soon as you add or remove one."}>
+                <div className="space-y-1.5">
+                    {files.length === 0 && (
+                        <p className="text-[12px] text-text-tertiary px-1">No documents yet.</p>
+                    )}
+                    {files.map(f => (
+                        <div key={f.id} className="flex items-center justify-between gap-2 bg-bg-input border border-border-subtle rounded-xl px-3 py-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                                <FileText size={13} className="text-text-tertiary shrink-0" />
+                                <span className="text-[12px] text-text-primary truncate">{f.fileName}</span>
+                                <span className="text-[11px] text-text-tertiary shrink-0">{f.content.length.toLocaleString()} chars</span>
+                                {f.content.length > MAX_FILE_CHARS && (
+                                    <span className="flex items-center gap-1 text-[11px] text-amber-400 shrink-0" title="Only the first 12,000 characters reach the AI">
+                                        <AlertTriangle size={11} /> cut at 12,000
+                                    </span>
+                                )}
+                            </div>
+                            <IconButton onClick={() => removeFile(f)} label="Remove document" danger><Trash2 size={13} /></IconButton>
+                        </div>
+                    ))}
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                        <button
+                            onClick={addFile}
+                            disabled={busy === 'file' || !draft.modeId}
+                            className="flex items-center gap-1.5 text-[12px] font-semibold text-text-primary bg-bg-input border border-border-subtle rounded-full px-3 py-1.5 hover:bg-bg-surface transition-colors disabled:opacity-50"
+                        >
+                            {busy === 'file' ? <Loader2 size={12} className="animate-spin" /> : <Upload size={12} />} Add document
+                        </button>
+                        <span className={`text-[11px] ${fileChars > MAX_TOTAL_CHARS ? 'text-amber-400' : 'text-text-tertiary'}`}>
+                            {fileChars.toLocaleString()} / {MAX_TOTAL_CHARS.toLocaleString()} chars{fileChars > MAX_TOTAL_CHARS ? ' — later documents get cut' : ''}
+                        </span>
+                    </div>
+                </div>
+            </Section>
+        </>
+    );
+
     const editor = draft && (
         <div className="rounded-2xl border border-border-subtle bg-bg-input/40 p-4 space-y-5">
             <div className="flex items-center justify-between gap-3">
@@ -423,49 +481,14 @@ export function InterviewProfilesPanel({ tab, onTabChange, onApplied }: {
                             <p className="text-[11px] text-amber-400 mt-1.5">This template is written for {draft.templateType === 'looking-for-work' ? 'job interviews (role, company, salary)' : 'another kind of conversation'}. "Scholarship / academic interview" fits a professor panel better.</p>
                         )}
                     </div>
-
-                    <Section icon={ScrollText} title="How to answer" hint="Who is asking, voice, length and honesty rules. This is the profile's highest-priority instruction.">
-                        <textarea
-                            className={`${fieldCls} min-h-[220px] resize-y font-mono text-[12px] leading-relaxed`}
-                            value={draft.customContext}
-                            onChange={e => setDraft({ ...draft, customContext: e.target.value })}
-                        />
-                    </Section>
-
-                    <Section icon={FileText} title="Documents" hint="This scholarship's own material, separate from your job CV: academic CV, research plan, presentation slides (speaker notes are read too), verified facts, expected questions. PDF, Word, PowerPoint, TXT or Markdown. Saved as soon as you add or remove one.">
-                        <div className="space-y-1.5">
-                            {files.length === 0 && (
-                                <p className="text-[12px] text-text-tertiary px-1">No documents yet.</p>
-                            )}
-                            {files.map(f => (
-                                <div key={f.id} className="flex items-center justify-between gap-2 bg-bg-input border border-border-subtle rounded-xl px-3 py-2">
-                                    <div className="flex items-center gap-2 min-w-0">
-                                        <FileText size={13} className="text-text-tertiary shrink-0" />
-                                        <span className="text-[12px] text-text-primary truncate">{f.fileName}</span>
-                                        <span className="text-[11px] text-text-tertiary shrink-0">{f.content.length.toLocaleString()} chars</span>
-                                        {f.content.length > MAX_FILE_CHARS && (
-                                            <span className="flex items-center gap-1 text-[11px] text-amber-400 shrink-0" title="Only the first 12,000 characters reach the AI">
-                                                <AlertTriangle size={11} /> cut at 12,000
-                                            </span>
-                                        )}
-                                    </div>
-                                    <IconButton onClick={() => removeFile(f)} label="Remove document" danger><Trash2 size={13} /></IconButton>
-                                </div>
-                            ))}
-                            <div className="flex items-center justify-between gap-2 pt-1">
-                                <button
-                                    onClick={addFile}
-                                    disabled={busy === 'file' || !draft.modeId}
-                                    className="flex items-center gap-1.5 text-[12px] font-semibold text-text-primary bg-bg-input border border-border-subtle rounded-full px-3 py-1.5 hover:bg-bg-surface transition-colors disabled:opacity-50"
-                                >
-                                    {busy === 'file' ? <Loader2 size={12} className="animate-spin" /> : <Upload size={12} />} Add document
-                                </button>
-                                <span className={`text-[11px] ${fileChars > MAX_TOTAL_CHARS ? 'text-amber-400' : 'text-text-tertiary'}`}>
-                                    {fileChars.toLocaleString()} / {MAX_TOTAL_CHARS.toLocaleString()} chars{fileChars > MAX_TOTAL_CHARS ? ' — later documents get cut' : ''}
-                                </span>
-                            </div>
-                        </div>
-                    </Section>
+                    {modeSections}
+                </>
+            ) : hasOwnMode(draft) ? (
+                <>
+                    <p className="text-[12px] text-text-secondary bg-bg-input border border-border-subtle rounded-xl px-3 py-2">
+                        This job profile answers with its own mode, <span className="text-text-primary font-semibold">{modes.find(m => m.id === draft.modeId)?.name ?? 'its own mode'}</span>: the instructions and documents below. A CV or JD uploaded further down this page is not used.
+                    </p>
+                    {modeSections}
                 </>
             ) : (
                 <div className="space-y-3">
@@ -591,7 +614,7 @@ export function InterviewProfilesPanel({ tab, onTabChange, onApplied }: {
                                 <div className="min-w-0">
                                     <div className="text-[13px] font-bold text-text-primary truncate">{p.name}</div>
                                     <div className="text-[11px] text-text-tertiary truncate">
-                                        {jobDocs(p)} · answers {answerLabel(p.aiResponseLanguage)}
+                                        {hasOwnMode(p) ? `Own instructions · ${modeOf(p)?.referenceFileCount ?? 0} documents` : jobDocs(p)} · answers {answerLabel(p.aiResponseLanguage)}
                                     </div>
                                 </div>
                             </div>
