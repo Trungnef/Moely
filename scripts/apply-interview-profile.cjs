@@ -161,8 +161,10 @@ app.whenReady().then(async () => {
             kind,
             modeId: mode.id,
             // A new job pack answers from its own documents: it starts with no CV / JD of
-            // its own instead of taking over those of the job profile in use.
-            ...(kind !== 'scholarship' && !existing ? { persona: {} } : {}),
+            // its own instead of taking over those of the job profile in use. Other packs
+            // (e.g. English) keep the CV / JD in effect: an empty one would replace it when
+            // applied, and with no job profile active that CV / JD is saved nowhere else.
+            ...(kind === 'company' && !existing ? { persona: {} } : {}),
             useProfile: m.disableProfileMode ? false : (m.useProfile ?? db.getAppState('persona:mode') === '1'),
             customNotes: typeof m.customNotes === 'string' ? m.customNotes : db.getCustomNotes(),
             sttLanguage: m.sttLanguage || creds.getSttLanguage(),
