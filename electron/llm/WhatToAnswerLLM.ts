@@ -41,7 +41,11 @@ export class WhatToAnswerLLM {
         // The heard question being answered (auto-answer chain / latest interviewer turn).
         // Rendered as <current_turn> after the conversation (#777). Omitted when the user's
         // own newer question is the last turn.
-        currentTurnQuestion?: string
+        currentTurnQuestion?: string,
+        // English mode with a screenshot: the exercise is on screen and the computer
+        // audio is a listening recording (<listening_audio_transcript>), sent in place
+        // of the conversation. No profile, intent shape or length line for it.
+        englishExam?: { listeningTranscript: string }
     ): AsyncGenerator<string> {
         const MEASURE = process.env.MEASURE_LATENCY === 'true';
         let tStart = 0, tIntent = 0, tTemporal = 0, tMode = 0, tTrunc = 0, tPrompt = 0, tStream = 0;
@@ -56,7 +60,7 @@ export class WhatToAnswerLLM {
 
             const contextParts: string[] = [];
 
-            if (intentResult) {
+            if (intentResult && !englishExam) {
                 contextParts.push(`<intent_and_shape>
 DETECTED INTENT: ${intentResult.intent}
 ANSWER SHAPE: ${intentResult.answerShape}
@@ -91,7 +95,7 @@ ${sessionDigest.trim().slice(0, 3000)}
             // generic and behavioral answers opened with "no experience loaded".
             // Pure coding questions skip it — the resume only distracts there.
             let profileBlock = '';
-            if (intentResult?.intent !== 'coding') {
+            if (intentResult?.intent !== 'coding' && !englishExam) {
                 try {
                     const { PersonaEngine } = require('../services/PersonaEngine');
                     const tiny = this.llmHelper.getPromptTier() === 'tiny';
@@ -125,13 +129,17 @@ ${sessionDigest.trim().slice(0, 3000)}
                 (this.llmHelper.getCapabilities().outputBudgetTokens || 2000)
                 + estimateTokens(extraContext)
                 + estimateTokens(modeContextBlock);
-            const workingTranscript = this.llmHelper.fitContextForCurrentModel(cleanedTranscript, reservedForFit);
+            const workingTranscript = englishExam
+                ? englishExam.listeningTranscript
+                : this.llmHelper.fitContextForCurrentModel(cleanedTranscript, reservedForFit);
 
             // ── Step 3: Build the full message (context + transcript) ─────────
             // The mode context block (custom prompt + reference files) lives in the
             // system prompt only (Step 4). It used to be sent in both places, which
             // doubled up to ~40k chars of reference files per request.
-            const enrichedTranscript = `CONVERSATION:\n${workingTranscript}`;
+            const enrichedTranscript = englishExam
+                ? `${workingTranscript}\n\nEXERCISE: in the attached screenshot(s). Answer it as the English mode instructions say.`
+                : `CONVERSATION:\n${workingTranscript}`;
 
             // The newest heard question, who said it, and (for a question about the user's
             // own side) that it is answered for that side, never asked back (#777).
@@ -149,7 +157,10 @@ ${sessionDigest.trim().slice(0, 3000)}
 
             const baseMessage = [extraContext, enrichedTranscript, currentTurnBlock].filter(Boolean).join('\n\n');
             // Settings › General › Answer length: Smart (default) adds nothing.
-            const fullMessage = withAnswerLengthDirective(baseMessage, { question: currentTurnQuestion || question, intent: intentResult?.intent, spoken: true });
+            // An exam sets its own length (every question answered, essay word counts).
+            const fullMessage = englishExam
+                ? baseMessage
+                : withAnswerLengthDirective(baseMessage, { question: currentTurnQuestion || question, intent: intentResult?.intent, spoken: true });
 
             // ── Step 4: Resolve the system prompt (base + active mode suffix) ─
             // UNIVERSAL_WHAT_TO_ANSWER_PROMPT carries CORE_IDENTITY + EXECUTION_CONTRACT

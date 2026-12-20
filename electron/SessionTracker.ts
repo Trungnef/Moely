@@ -437,6 +437,26 @@ export class SessionTracker {
         return this.fullTranscript;
     }
 
+    /**
+     * Computer-audio (system audio) lines since `since`, oldest first, plus the
+     * newest interim line when it is not final yet. English mode's Listening uses
+     * it: a recording runs longer than the live answer window and must not be
+     * sparsified like a conversation.
+     */
+    getSystemAudioLinesSince(since: number): Array<{ text: string; timestamp: number }> {
+        const lines = this.fullTranscript
+            .filter(s => s.final && s.timestamp >= since && this.mapSpeakerToRole(s.speaker) === 'interviewer')
+            .map(s => ({ text: s.text, timestamp: s.timestamp }));
+        const interim = this.lastInterimInterviewer;
+        if (interim && interim.text.trim() && interim.timestamp >= since) {
+            const last = lines[lines.length - 1];
+            if (!last || (last.text !== interim.text && interim.timestamp >= last.timestamp)) {
+                lines.push({ text: interim.text, timestamp: interim.timestamp });
+            }
+        }
+        return lines;
+    }
+
     getFullUsage(): any[] {
         return this.fullUsage;
     }

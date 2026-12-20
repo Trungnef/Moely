@@ -386,6 +386,9 @@ interface ElectronAPI {
   interviewPresetsCreateJob: (input: any, copyFromId: string | null) => Promise<{ success: boolean; preset?: any; error?: string }>;
   onInterviewPresetApplied: (callback: (data: { id: string; name: string }) => void) => () => void;
   modesSetActive: (id: string | null) => Promise<{ success: boolean; profile?: { id: string; name: string }; error?: string }>;
+  englishGetListening: () => Promise<{ listening: boolean; since: number | null }>;
+  englishSetListening: (on: boolean) => Promise<{ listening: boolean; since: number | null }>;
+  onEnglishListeningChanged: (callback: (state: { listening: boolean; since: number | null }) => void) => () => void;
   modesGetReferenceFiles: (modeId: string) => Promise<Array<{ id: string; modeId: string; fileName: string; content: string; createdAt: string }>>;
   modesUploadReferenceFile: (modeId: string) => Promise<{ success: boolean; cancelled?: boolean; file?: any; error?: string }>;
   modesDeleteReferenceFile: (id: string) => Promise<{ success: boolean; error?: string }>;
@@ -1401,6 +1404,13 @@ contextBridge.exposeInMainWorld("electronAPI", {
     return () => { ipcRenderer.removeListener('interview-preset-applied', subscription); };
   },
   modesSetActive: (id: string | null) => ipcRenderer.invoke('modes:set-active', id),
+  englishGetListening: () => ipcRenderer.invoke('english:get-listening'),
+  englishSetListening: (on: boolean) => ipcRenderer.invoke('english:set-listening', on),
+  onEnglishListeningChanged: (callback: (state: { listening: boolean; since: number | null }) => void) => {
+    const subscription = (_: any, state: { listening: boolean; since: number | null }) => callback(state);
+    ipcRenderer.on('english-listening-changed', subscription);
+    return () => { ipcRenderer.removeListener('english-listening-changed', subscription); };
+  },
   modesGetReferenceFiles: (modeId: string) => ipcRenderer.invoke('modes:get-reference-files', modeId),
   modesUploadReferenceFile: (modeId: string) => ipcRenderer.invoke('modes:upload-reference-file', modeId),
   modesDeleteReferenceFile: (id: string) => ipcRenderer.invoke('modes:delete-reference-file', id),

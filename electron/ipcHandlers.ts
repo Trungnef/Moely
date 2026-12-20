@@ -532,14 +532,34 @@ export function initializeIpcHandlers(appState: AppState): void {
       // framing in HARD_SYSTEM_PROMPT/ASSIST_MODE_PROMPT that was causing coding
       // questions to be answered with "At Aetherbot AI, I was responsible for..."
       // (resume hijack via CONTEXT_INTELLIGENCE_LAYER's "you ARE the user").
-      const systemPromptOverride: string | undefined = options?.skipSystemPrompt ? "" : CHAT_MODE_PROMPT;
+      let systemPromptOverride: string | undefined = options?.skipSystemPrompt ? "" : CHAT_MODE_PROMPT;
+      // English mode: the typed chat is the user's own way in (an exercise pasted or
+      // typed, a follow-up on an answer, a screenshot with a note). CHAT_MODE_PROMPT
+      // skips modes, so the English instructions and the listening recording are
+      // added here.
+      let skipModeInjection = false;
+      if (!options?.skipSystemPrompt) {
+        try {
+          const { buildEnglishChatTurn } = require('./llm/englishChat') as typeof import('./llm/englishChat');
+          const english = buildEnglishChatTurn(intelligenceManager.getEnglishListeningTranscript(), context);
+          if (english) {
+            systemPromptOverride = english.systemPrompt;
+            context = english.context;
+            skipModeInjection = true;
+            console.log(`[IPC] gemini-chat-stream: English mode (${english.context.length} chars of context)`);
+          }
+        } catch (engErr: any) {
+          console.warn('[IPC] English mode chat context unavailable:', engErr?.message);
+        }
+      }
 
       try {
         // Settings › General › Answer length: only the live overlay's answer
         // paths opt in (options.answerLength); launcher / meeting chats stay as
         // they were. Smart, or an exempt turn, leaves the message unchanged.
         let llmMessage = message;
-        if (options?.answerLength === 'spoken' || options?.answerLength === 'chat') {
+        // English mode sets its own lengths (every question answered, essay word counts).
+        if (!skipModeInjection && (options?.answerLength === 'spoken' || options?.answerLength === 'chat')) {
           try {
             const { withAnswerLengthDirective } = require('./llm/answerLength') as typeof import('./llm/answerLength');
             llmMessage = withAnswerLengthDirective(message, { question: message, spoken: options.answerLength === 'spoken' });
@@ -547,7 +567,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         }
 
         // USE streamChat which handles routing
-        const stream = llmHelper.streamChat(llmMessage, imagePaths, context, systemPromptOverride, options?.ignoreKnowledgeMode);
+        const stream = llmHelper.streamChat(llmMessage, imagePaths, context, systemPromptOverride, options?.ignoreKnowledgeMode, skipModeInjection);
 
         for await (const token of stream) {
           // Bail if a newer stream has taken over (user triggered a new request)
@@ -3633,6 +3653,22 @@ export function initializeIpcHandlers(appState: AppState): void {
       return { success: false, error: e.message };
     }
   });
+
+  // English mode: Listening switch (test recording on the computer audio).
+  {
+    const { EnglishExamState } = require('./services/EnglishExamState');
+    const exam = EnglishExamState.getInstance();
+    if (exam.listenerCount('changed') === 0) {
+      exam.on('changed', (state: { listening: boolean; since: number | null }) => {
+        console.log(`[IPC] English Listening ${state.listening ? 'ON' : 'OFF'}`);
+        BrowserWindow.getAllWindows().forEach(win => {
+          if (!win.isDestroyed()) win.webContents.send('english-listening-changed', state);
+        });
+      });
+    }
+    safeHandle("english:get-listening", async () => exam.getState());
+    safeHandle("english:set-listening", async (_, on: boolean) => exam.setListening(Boolean(on)));
+  }
 
   safeHandle("modes:get-reference-files", async (_, modeId: string) => {
     try {

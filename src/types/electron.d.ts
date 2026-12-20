@@ -195,6 +195,9 @@ export interface ElectronAPI {
   interviewPresetsCreateJob: (input: any, copyFromId: string | null) => Promise<{ success: boolean; preset?: any; error?: string }>
   onInterviewPresetApplied: (callback: (data: { id: string; name: string }) => void) => () => void
   modesSetActive: (id: string | null) => Promise<{ success: boolean; profile?: { id: string; name: string }; error?: string }>
+  englishGetListening: () => Promise<{ listening: boolean; since: number | null }>
+  englishSetListening: (on: boolean) => Promise<{ listening: boolean; since: number | null }>
+  onEnglishListeningChanged: (callback: (state: { listening: boolean; since: number | null }) => void) => () => void
   modesGetReferenceFiles: (modeId: string) => Promise<Array<{ id: string; modeId: string; fileName: string; content: string; createdAt: string }>>
   modesUploadReferenceFile: (modeId: string) => Promise<{ success: boolean; file?: any; cancelled?: boolean; error?: string }>
   modesDeleteReferenceFile: (id: string) => Promise<{ success: boolean; error?: string }>

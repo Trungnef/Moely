@@ -8,6 +8,7 @@ import {
     MODE_TEAM_MEET_PROMPT,
     MODE_LECTURE_PROMPT,
     MODE_TECHNICAL_INTERVIEW_PROMPT,
+    MODE_ENGLISH_PROMPT,
     SHARED_MODE_PREFIX,
     SHARED_MODE_PREFIX_SHORT,
 } from '../llm/prompts';
@@ -20,7 +21,8 @@ export type ModeTemplateType =
     | 'recruiting'
     | 'team-meet'
     | 'lecture'
-    | 'technical-interview';
+    | 'technical-interview'
+    | 'english';
 
 export interface Mode {
     id: string;
@@ -61,6 +63,7 @@ export const MODE_TEMPLATES: Array<{
     { type: 'scholarship',          label: 'Scholarship interview', description: 'Academic panel interviews for scholarships and graduate admission.' },
     { type: 'technical-interview',  label: 'Technical Interview',  description: 'Whiteboard-style coding and system design support.' },
     { type: 'lecture',              label: 'Lecture',              description: 'Capture key concepts and content from lectures.' },
+    { type: 'english',              label: 'English',              description: 'English tests and exercises: Reading, Writing and Listening from screenshots, Speaking live.' },
 ];
 
 // Default note sections seeded when a mode is created from a template
@@ -119,6 +122,12 @@ export const TEMPLATE_NOTE_SECTIONS: Record<ModeTemplateType, Array<{ title: str
         { title: 'Areas to study',    description: 'Topics or gaps identified that need more preparation.' },
         { title: 'Action items',      description: 'Follow-up steps — e.g. send code, study specific topics, await next round.' },
     ],
+    english: [
+        { title: 'Exercises',       description: 'Each exercise or test part done (Reading, Listening, Writing, Speaking) and the answers given.' },
+        { title: 'Vocabulary',      description: 'New or useful words and phrases that came up, with short meanings.' },
+        { title: 'Grammar points',  description: 'Grammar rules and structures that were tested.' },
+        { title: 'Areas to improve', description: 'Question types or skills that were hard and need more practice.' },
+    ],
 };
 
 const TEMPLATE_SYSTEM_PROMPTS: Record<ModeTemplateType, string> = {
@@ -132,6 +141,7 @@ const TEMPLATE_SYSTEM_PROMPTS: Record<ModeTemplateType, string> = {
     recruiting: MODE_RECRUITING_PROMPT,
     'team-meet': MODE_TEAM_MEET_PROMPT,
     lecture: MODE_LECTURE_PROMPT,
+    english: MODE_ENGLISH_PROMPT,
 };
 
 // Startup invariant: every MODE_*_PROMPT must begin with one of the two shared
@@ -214,10 +224,32 @@ export class ModesManager {
     }
 
     // Seed the un-deletable General mode once at app init. Idempotent.
-    public ensureSeeded(): void {
-        const modes = DatabaseManager.getInstance().getModes().map(rowToMode);
+    // Also adds the English mode once per install (`seedFlag` remembers it), so
+    // it is ready in Modes without being created by hand; deleting it sticks.
+    public ensureSeeded(seedFlag?: { get: () => boolean; set: () => void }): void {
+        const modes = this.getModes();
         if (!modes.some(m => m.templateType === 'general')) {
             this.createMode({ name: 'General', templateType: 'general' });
+        }
+        const flag = seedFlag ?? ModesManager.settingsSeedFlag();
+        if (flag && !flag.get()) {
+            if (!modes.some(m => m.templateType === 'english')) {
+                this.createMode({ name: 'English', templateType: 'english' });
+            }
+            flag.set();
+        }
+    }
+
+    private static settingsSeedFlag(): { get: () => boolean; set: () => void } | null {
+        try {
+            const { SettingsManager } = require('./SettingsManager');
+            const settings = SettingsManager.getInstance();
+            return {
+                get: () => settings.get('englishModeSeeded') === true,
+                set: () => settings.set('englishModeSeeded', true),
+            };
+        } catch {
+            return null; // tests / before app ready: General only
         }
     }
 

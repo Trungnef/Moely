@@ -269,9 +269,53 @@ export class IntelligenceEngine extends EventEmitter {
         }
     }
 
-    /** Auto-answer when the interviewer finishes a question. Default ON. */
+    /**
+     * Auto-answer when the interviewer finishes a question. Default ON.
+     * Off while English mode's Listening is on: the computer audio is then a test
+     * recording full of questions, answered from a screenshot on request instead.
+     */
     private isAutoReplyEnabled(): boolean {
-        return this.getSetting<boolean>('autoReplyOnFinal', true) !== false;
+        if (this.getSetting<boolean>('autoReplyOnFinal', true) === false) return false;
+        return !this.isEnglishListening();
+    }
+
+    private isEnglishListening(): boolean {
+        try {
+            const { isEnglishListeningActive } = require('./services/EnglishExamState');
+            return isEnglishListeningActive();
+        } catch {
+            return false;
+        }
+    }
+
+    /**
+     * English mode + screenshot: the computer audio as a listening transcript
+     * (since Listening was switched on, else the last few minutes). null otherwise.
+     */
+    private buildEnglishExamContext(hasImages: boolean): { listeningTranscript: string } | null {
+        if (!hasImages) return null;
+        const listeningTranscript = this.getEnglishListeningTranscript();
+        return listeningTranscript === null ? null : { listeningTranscript };
+    }
+
+    /**
+     * English mode only: the <listening_audio_transcript> block (since Listening was
+     * switched on, else the last few minutes of computer audio). null in other modes.
+     */
+    getEnglishListeningTranscript(): string | null {
+        try {
+            const exam = require('./services/EnglishExamState');
+            if (!exam.isEnglishModeActive()) return null;
+            const state = exam.EnglishExamState.getInstance().getState();
+            const now = Date.now();
+            const since = state.since ?? (now - exam.ENGLISH_DEFAULT_AUDIO_WINDOW_MS);
+            const lines = this.session.getSystemAudioLinesSince(since);
+            console.log(`[IntelligenceEngine] English mode answer — ${lines.length} audio line(s), listening=${state.listening}`);
+            return exam.buildListeningTranscriptBlock(lines, { listening: state.listening, since, now });
+        } catch (err: any) {
+            console.warn('[IntelligenceEngine] English exam context unavailable:', err?.message);
+            return null;
+        }
     }
 
     /** Start answering on stable interim text before the turn ends. Default OFF (can answer half a question). */
@@ -867,12 +911,15 @@ export class IntelligenceEngine extends EventEmitter {
             // latest interviewer question is used, unless the user asked a question of their
             // own after it (a repeat of the interviewer's question while thinking does not
             // count) — then nothing is pinned and the model reads the transcript as before.
-            const heardQuestion = (question && question.trim())
+            // English mode + screenshot: the exercise on screen is the question, and the
+            // computer audio is a listening recording, not a question to pin.
+            const englishExam = this.buildEnglishExamContext(Boolean(hasImages));
+            const heardQuestion = englishExam ? undefined : (question && question.trim())
                 ? question
                 : (userAskedOwnQuestionLast(transcriptTurns) ? undefined : (intentSource || undefined));
             const stream = streamAborted ? null : this.whatToAnswerLLM.generateStream(
                 preparedTranscript, temporalContext, intentResult, imagePaths, intentSource || undefined, sessionDigest,
-                heardQuestion
+                heardQuestion, englishExam ?? undefined
             );
 
             if (stream) {

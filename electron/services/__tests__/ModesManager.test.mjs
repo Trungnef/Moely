@@ -22,6 +22,7 @@ const EXPECTED_MODE_TYPES = [
   'scholarship',
   'technical-interview',
   'lecture',
+  'english',
 ];
 
 const BASE_TIME = '2026-05-14T00:00:00.000Z';
@@ -123,7 +124,7 @@ beforeEach(() => {
   installDb(makeDb());
 });
 
-test('MODE_TEMPLATES enumerates exactly the eight production modes in UI order', () => {
+test('MODE_TEMPLATES enumerates exactly the nine production modes in UI order', () => {
   assert.deepEqual(MODE_TEMPLATES.map(mode => mode.type), EXPECTED_MODE_TYPES);
   assert.equal(new Set(MODE_TEMPLATES.map(mode => mode.type)).size, EXPECTED_MODE_TYPES.length);
   for (const mode of MODE_TEMPLATES) {
@@ -154,6 +155,7 @@ test('all mode prompts start with a shared prefix so duplicate-token stripping w
     'looking-for-work': promptsMod.MODE_LOOKING_FOR_WORK_PROMPT,
     'technical-interview': promptsMod.MODE_TECHNICAL_INTERVIEW_PROMPT,
     lecture: promptsMod.MODE_LECTURE_PROMPT,
+    english: promptsMod.MODE_ENGLISH_PROMPT,
   };
 
   for (const [modeType, prompt] of Object.entries(promptByMode)) {
@@ -258,4 +260,41 @@ test('context assembly stays within low local latency budget for large active-mo
 
   assert.ok(block.length <= 41_500, `context block should stay near the 40k content cap, got ${block.length}`);
   assert.ok(elapsedMs < 25, `context assembly took ${elapsedMs.toFixed(2)}ms, expected <25ms`);
+});
+
+function installSeedFakes() {
+  const manager = ModesManager.getInstance();
+  manager.getModes = () => db.modes.map(row => ({ id: row.id, name: row.name, templateType: row.template_type }));
+  manager.createMode = ({ name, templateType }) => {
+    db.createMode({ id: `mode_${db.modes.length + 1}`, name, templateType, customContext: '' });
+  };
+  return manager;
+}
+
+test('ensureSeeded adds General and, once per install, the English mode', () => {
+  let seeded = false;
+  const flag = { get: () => seeded, set: () => { seeded = true; } };
+  const manager = installSeedFakes();
+
+  manager.ensureSeeded(flag);
+  assert.deepEqual(db.modes.map(m => m.template_type).sort(), ['english', 'general']);
+  assert.equal(db.modes.find(m => m.template_type === 'english').name, 'English');
+  assert.equal(seeded, true);
+
+  // A second launch adds nothing.
+  manager.ensureSeeded(flag);
+  assert.equal(db.modes.length, 2);
+
+  // Deleting the English mode sticks: it is not seeded again.
+  db.deleteMode(db.modes.find(m => m.template_type === 'english').id);
+  manager.ensureSeeded(flag);
+  assert.deepEqual(db.modes.map(m => m.template_type), ['general']);
+});
+
+test('ensureSeeded does not add a second English mode when the user already made one', () => {
+  installDb(makeDb({ modes: [modeRow({ id: 'g', template_type: 'general' }), modeRow({ id: 'e', template_type: 'english', name: 'IELTS' })] }));
+  let seeded = false;
+  installSeedFakes().ensureSeeded({ get: () => seeded, set: () => { seeded = true; } });
+  assert.equal(db.modes.length, 2);
+  assert.equal(seeded, true);
 });

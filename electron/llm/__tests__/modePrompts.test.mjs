@@ -15,6 +15,7 @@ const MODE_PROMPTS = {
   'looking-for-work': prompts.MODE_LOOKING_FOR_WORK_PROMPT,
   'technical-interview': prompts.MODE_TECHNICAL_INTERVIEW_PROMPT,
   lecture: prompts.MODE_LECTURE_PROMPT,
+  english: prompts.MODE_ENGLISH_PROMPT,
 };
 
 const MODE_CONTRACT_TERMS = {
@@ -25,6 +26,7 @@ const MODE_CONTRACT_TERMS = {
   'looking-for-work': ['candidate', 'job interview', 'resume', 'STAR', 'salary'],
   'technical-interview': ['technical interview', 'coding', 'system design', 'dry-run', 'complexity', 'edge case'],
   lecture: ['student', 'lecture', 'study-partner', 'concept', 'homework', 'reading'],
+  english: ['test taker', 'reading', 'listening', 'writing', 'speaking', '<listening_audio_transcript>', 'not heard yet', 'word count'],
 };
 
 const UNIQUE_MODE_TERMS = {
@@ -35,6 +37,7 @@ const UNIQUE_MODE_TERMS = {
   'looking-for-work': ['job interview', 'resume'],
   'technical-interview': ['coding', 'system design'],
   lecture: ['lecture', 'study-partner'],
+  english: ['test taker', 'listening_audio_transcript'],
 };
 
 function assertIncludesAll(text, terms, label) {

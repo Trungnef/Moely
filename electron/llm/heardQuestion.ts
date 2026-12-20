@@ -181,7 +181,13 @@ const HEARD_SPEAKER_BY_MODE: Readonly<Record<string, { speaker: string; user: st
     'technical-interview': { speaker: 'the interviewer', user: 'the candidate you are answering for' },
     'team-meet': { speaker: 'a colleague in the meeting', user: 'the user you are answering for' },
     lecture: { speaker: 'the lecturer', user: 'the student you are helping' },
+    english: { speaker: 'the examiner', user: 'the test taker you are answering for' },
 };
+
+// English mode Speaking: an exam question about the test taker ("Where do you live?")
+// is answered with ordinary, believable details; nothing is checked, and an answer
+// that refuses to state anything would fail the test. No answer-side note there.
+const NO_ANSWER_SIDE_MODES: ReadonlySet<string> = new Set(['english']);
 
 export function heardQuestionPerspective(modeType: string | null | undefined): string {
     const r = modeType ? HEARD_SPEAKER_BY_MODE[modeType] : undefined;
@@ -270,7 +276,7 @@ export function buildCurrentTurnBlock(input: CurrentTurnInput): string {
     const ownLife = personalLifeNotice(question, input.modeType);
     if (ownLife) {
         notes.push(ownLife);
-    } else if (!input.coding) {
+    } else if (!input.coding && !(input.modeType && NO_ANSWER_SIDE_MODES.has(input.modeType))) {
         const side = heardQuestionAnswerSide(question, input.grounded);
         if (side) notes.push(side);
     }

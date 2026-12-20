@@ -118,6 +118,11 @@ export class IntelligenceManager extends EventEmitter {
         return this.session.getLastInterviewerTurn();
     }
 
+    /** English mode: the listening transcript block; null in other modes. */
+    getEnglishListeningTranscript(): string | null {
+        return this.engine.getEnglishListeningTranscript();
+    }
+
     logUsage(type: string, question: string, answer: string): void {
         this.session.logUsage(type, question, answer);
     }

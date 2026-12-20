@@ -14,6 +14,7 @@ const TEMPLATE_OPTIONS: Array<{ value: string; label: string }> = [
   { value: 'recruiting', label: 'Recruiting (you interview)' },
   { value: 'team-meet', label: 'Team meeting' },
   { value: 'lecture', label: 'Lecture' },
+  { value: 'english', label: 'English — tests & exercises (Reading, Listening, Writing, Speaking)' },
 ];
 const templateLabel = (t: string) => TEMPLATE_OPTIONS.find(o => o.value === t)?.label.split(' — ')[0] ?? t;
 

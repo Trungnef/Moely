@@ -19,6 +19,7 @@ import {
     X,
     LogOut,
     Zap,
+    Headphones,
     Edit3,
     SlidersHorizontal,
     LayoutGrid,
@@ -380,16 +381,30 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     // Active mode name (shown as a badge near the Modes button)
     const [activeModeLabel, setActiveModeLabel] = useState<string | null>(null);
 
+    // English mode: template type of the active mode + the Listening switch
+    const [activeModeType, setActiveModeType] = useState<string | null>(null);
+    const [englishListening, setEnglishListening] = useState(false);
+
     useEffect(() => {
-        // Load initial active mode name
-        window.electronAPI?.modesGetActive?.()
-            .then((mode: { name: string } | null) => setActiveModeLabel(mode?.name ?? null))
+        const loadActiveMode = () => window.electronAPI?.modesGetActive?.()
+            .then((mode: { name: string; templateType?: string } | null) => {
+                setActiveModeLabel(mode?.name ?? null);
+                setActiveModeType(mode?.templateType ?? null);
+            })
             .catch(() => { });
-        // Live-update whenever mode is activated/deactivated
+        // Load initial active mode
+        loadActiveMode();
+        // Live-update whenever mode is activated/deactivated (or a profile switches it)
         const unsub = window.electronAPI?.onModeChanged?.((data: { id: string | null; name: string | null }) => {
             setActiveModeLabel(data.name);
+            loadActiveMode();
         });
-        return () => unsub?.();
+        const unsubPreset = window.electronAPI?.onInterviewPresetApplied?.(() => loadActiveMode());
+        window.electronAPI?.englishGetListening?.()
+            .then(state => setEnglishListening(Boolean(state?.listening)))
+            .catch(() => { });
+        const unsubListening = window.electronAPI?.onEnglishListeningChanged?.(state => setEnglishListening(Boolean(state?.listening)));
+        return () => { unsub?.(); unsubPreset?.(); unsubListening?.(); };
     }, []);
 
     // Model Selection State
@@ -2002,8 +2017,9 @@ Provide only the answer, nothing else.`;
         setIsProcessing(true);
 
         try {
-            // JIT RAG pre-flight: try to use indexed meeting context first
-            if (currentAttachments.length === 0) {
+            // JIT RAG pre-flight: try to use indexed meeting context first.
+            // Not in English mode: a typed exercise is answered by the English instructions.
+            if (currentAttachments.length === 0 && activeModeType !== 'english') {
                 const ragResult = await window.electronAPI.ragQueryLive?.(userText || '');
                 if (ragResult?.success) {
                     // JIT RAG handled it — response streamed via rag:stream-chunk events
@@ -3227,6 +3243,21 @@ Provide only the answer, nothing else.`;
 
                             {/* Quick Actions - Minimal & Clean */}
                             <div className={`flex flex-nowrap justify-center items-center gap-1.5 px-4 pb-3 overflow-x-hidden ${rollingTranscript && showTranscript ? 'pt-1' : 'pt-3'}`}>
+                                {activeModeType === 'english' && (
+                                    <button
+                                        onClick={() => window.electronAPI?.englishSetListening?.(!englishListening)}
+                                        title={englishListening
+                                            ? 'Listening ON: the computer audio is the test recording. Auto-answer is paused; capture the questions (Ctrl+Shift+Enter) to answer from the recording. Click (or Ctrl+Alt+L) to switch back to Speaking.'
+                                            : 'Listening OFF (Speaking / normal). Click (or Ctrl+Alt+L) when the listening recording starts.'}
+                                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-medium transition-all active:scale-95 duration-200 interaction-base interaction-press whitespace-nowrap shrink-0 ${englishListening
+                                            ? 'bg-emerald-500/15 text-emerald-400 ring-1 ring-emerald-500/30'
+                                            : quickActionClass + ' border'}`}
+                                        style={englishListening ? undefined : appearance.chipStyle}
+                                    >
+                                        {englishListening && <div className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />}
+                                        <Headphones className="w-3 h-3 opacity-70" /> {englishListening ? 'Listening' : 'Speaking'}
+                                    </button>
+                                )}
                                 <button onClick={handleWhatToSay} className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-medium border transition-all active:scale-95 duration-200 interaction-base interaction-press whitespace-nowrap shrink-0 ${quickActionClass}`} style={appearance.chipStyle}>
                                     <Pencil className="w-3 h-3 opacity-70" /> What to answer?
                                 </button>

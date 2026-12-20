@@ -40,6 +40,9 @@ export interface AppSettings {
     // Settings › General › Answer length (electron/llm/answerLength.ts).
     // Absent = Smart (the app's default lengths, unchanged).
     answerLength?: 'shorter' | 'smart' | 'longer';
+    // Set once the built-in English mode was added (ModesManager.ensureSeeded),
+    // so a user who deletes it does not get it back on the next launch.
+    englishModeSeeded?: boolean;
 }
 
 export class SettingsManager {

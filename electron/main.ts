@@ -443,6 +443,10 @@ export class AppState {
           if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send('global-shortcut', { action: 'takeScreenshot' });
           }
+        } else if (actionId === 'english:toggle-listening') {
+          // Stealth: flips the switch in the main process; windows update via the broadcast.
+          const { EnglishExamState } = require('./services/EnglishExamState');
+          EnglishExamState.getInstance().toggle();
         } else if (actionId === 'general:selective-screenshot') {
           const mainWindow = this.getMainWindow();
           if (mainWindow && !mainWindow.isDestroyed()) {
