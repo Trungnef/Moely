@@ -420,7 +420,9 @@ export class AppState {
       ipcMain.handle('stealth-tap:is-active', () => false);
       ipcMain.handle('stealth-tap:stop', () => {});
       ipcMain.handle('stealth-tap:start', () => false);
-      ipcMain.handle('stealth-tap:should-auto-engage', () => true);
+      // No keyboard tap here: a click on the chat input must give it focus, or the
+      // click is swallowed (focus blocked, nothing engaged) and the user can't type.
+      ipcMain.handle('stealth-tap:should-auto-engage', () => false);
     }
 
     keybindManager.onShortcutTriggered(async (actionId) => {

@@ -327,7 +327,8 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     // captures below the IME so composition would never reach the chat box.
     // Resolved once on mount via IPC (default true so non-macOS / probe
     // failure falls back to existing behaviour).
-    const stealthAutoEngageOkRef = useRef<boolean>(true);
+    // Only macOS has the keyboard tap; elsewhere a click must focus the chat input.
+    const stealthAutoEngageOkRef = useRef<boolean>((window as any).electronAPI?.platform === 'darwin');
     // Latest-handler ref so the captured-key listener (mounted with [] deps)
     // calls the CURRENT handleManualSubmit closure — not the one captured at
     // first render, which reads inputValue="" and silently no-ops on submit.
