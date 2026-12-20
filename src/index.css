@@ -1261,3 +1261,7 @@ html[data-platform="linux"] body {
   border-radius: 8px !important;
   overflow: hidden;
 }
+
+/* Overlay quick-action row: scrolls sideways, no visible scrollbar (arrows show instead). */
+.overlay-scroll-row { scrollbar-width: none; }
+.overlay-scroll-row::-webkit-scrollbar { display: none; }

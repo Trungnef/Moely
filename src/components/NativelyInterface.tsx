@@ -10,6 +10,8 @@ import {
     HelpCircle,
     ChevronUp,
     ChevronDown,
+    ChevronLeft,
+    ChevronRight,
     Lightbulb,
     CornerDownLeft,
     Mic,
@@ -384,6 +386,30 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     // English mode: template type of the active mode + the Listening switch
     const [activeModeType, setActiveModeType] = useState<string | null>(null);
     const [englishListening, setEnglishListening] = useState(false);
+
+    // Quick-action row: scrolls sideways when the buttons don't fit (wheel, touchpad,
+    // or the arrows that show at an edge with hidden buttons).
+    const quickActionsRef = useRef<HTMLDivElement>(null);
+    const [quickActionsEdges, setQuickActionsEdges] = useState({ left: false, right: false });
+    const updateQuickActionsEdges = useCallback(() => {
+        const el = quickActionsRef.current;
+        if (!el) return;
+        const left = el.scrollLeft > 2;
+        const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+        setQuickActionsEdges(prev => (prev.left === left && prev.right === right) ? prev : { left, right });
+    }, []);
+    const scrollQuickActions = (dir: -1 | 1) => {
+        quickActionsRef.current?.scrollBy({ left: dir * 160, behavior: 'smooth' });
+    };
+    useEffect(() => {
+        const el = quickActionsRef.current;
+        if (!el) return;
+        updateQuickActionsEdges();
+        const ro = new ResizeObserver(updateQuickActionsEdges);
+        ro.observe(el);
+        if (el.firstElementChild) ro.observe(el.firstElementChild);
+        return () => ro.disconnect();
+    });
 
     useEffect(() => {
         const loadActiveMode = () => window.electronAPI?.modesGetActive?.()
@@ -3241,8 +3267,47 @@ Provide only the answer, nothing else.`;
                                 </motion.div>
                             )}
 
-                            {/* Quick Actions - Minimal & Clean */}
-                            <div className={`flex flex-nowrap justify-center items-center gap-1.5 px-4 pb-3 overflow-x-hidden ${rollingTranscript && showTranscript ? 'pt-1' : 'pt-3'}`}>
+                            {/* Quick Actions - Minimal & Clean (scrolls sideways when it doesn't fit) */}
+                            <div className={`px-4 pb-3 ${rollingTranscript && showTranscript ? 'pt-1' : 'pt-3'}`}>
+                            <div className="relative">
+                            {quickActionsEdges.left && (
+                                <button
+                                    onClick={() => scrollQuickActions(-1)}
+                                    className="absolute -left-2.5 top-1/2 -translate-y-1/2 z-10 w-6 h-6 flex items-center justify-center rounded-full overlay-icon-surface overlay-icon-surface-hover overlay-text-interactive interaction-base interaction-press"
+                                    style={appearance.iconStyle}
+                                    title="Scroll left"
+                                >
+                                    <ChevronLeft className="w-4 h-4" />
+                                </button>
+                            )}
+                            {quickActionsEdges.right && (
+                                <button
+                                    onClick={() => scrollQuickActions(1)}
+                                    className="absolute -right-2.5 top-1/2 -translate-y-1/2 z-10 w-6 h-6 flex items-center justify-center rounded-full overlay-icon-surface overlay-icon-surface-hover overlay-text-interactive interaction-base interaction-press"
+                                    style={appearance.iconStyle}
+                                    title="Scroll right"
+                                >
+                                    <ChevronRight className="w-4 h-4" />
+                                </button>
+                            )}
+                            <div
+                                ref={quickActionsRef}
+                                onScroll={updateQuickActionsEdges}
+                                onWheel={(e) => {
+                                    // A plain mouse wheel scrolls the row sideways.
+                                    const el = quickActionsRef.current;
+                                    if (el && Math.abs(e.deltaY) > Math.abs(e.deltaX) && el.scrollWidth > el.clientWidth) {
+                                        el.scrollLeft += e.deltaY;
+                                    }
+                                }}
+                                className="overflow-x-auto overlay-scroll-row"
+                                style={(quickActionsEdges.left || quickActionsEdges.right) ? {
+                                    // Fade the chips under the arrows (works on every overlay theme).
+                                    maskImage: `linear-gradient(to right, ${quickActionsEdges.left ? 'transparent 0, black 28px' : 'black 0'}, ${quickActionsEdges.right ? 'black calc(100% - 28px), transparent 100%' : 'black 100%'})`,
+                                    WebkitMaskImage: `linear-gradient(to right, ${quickActionsEdges.left ? 'transparent 0, black 28px' : 'black 0'}, ${quickActionsEdges.right ? 'black calc(100% - 28px), transparent 100%' : 'black 100%'})`,
+                                } : undefined}
+                            >
+                            <div className="flex flex-nowrap items-center gap-1.5 w-max mx-auto">
                                 {activeModeType === 'english' && (
                                     <button
                                         onClick={() => window.electronAPI?.englishSetListening?.(!englishListening)}
@@ -3290,6 +3355,9 @@ Provide only the answer, nothing else.`;
                                         <><Zap className="w-3 h-3 opacity-70" /> Answer</>
                                     )}
                                 </button>
+                            </div>
+                            </div>
+                            </div>
                             </div>
 
                             {/* Input Area */}
@@ -3416,7 +3484,7 @@ Provide only the answer, nothing else.`;
                                     {/* Custom Rich Placeholder */}
                                     {!inputValue && (
                                         <div className="absolute left-3 top-1/2 -translate-y-1/2 flex items-center gap-1.5 pointer-events-none text-[13px] overlay-text-muted">
-                                            <span>Ask anything on screen or conversation, or</span>
+                                            <span>{activeModeType === 'english' ? 'Type an exercise or ask about the answers, or' : 'Ask anything on screen or conversation, or'}</span>
                                             <div className="flex items-center gap-1 opacity-80">
                                                 {(shortcuts.selectiveScreenshot || ['⌘', 'Shift', 'H']).map((key, i) => (
                                                     <React.Fragment key={i}>
