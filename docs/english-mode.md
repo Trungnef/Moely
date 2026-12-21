@@ -4,6 +4,16 @@ Mode **English** giúp làm bài tập và bài thi tiếng Anh (IELTS, TOEIC, T
 Reading, Writing và ngữ pháp từ ảnh chụp màn hình, Listening từ audio của máy cộng ảnh chụp câu hỏi,
 Speaking chạy như bình thường.
 
+## Chạy và tắt app
+
+Trong terminal, ở thư mục repo:
+
+```
+npm run natively:bg      # chạy ngầm, đóng terminal app vẫn chạy
+npm run natively:quit    # tắt app đúng cách (như icon khay → Quit)
+npm run natively:quit -- --force   # tắt cưỡng bức nếu 15 giây chưa tắt
+```
+
 ## Bật mode
 
 Mode **English** đã có sẵn trong **Features → Modes** (app tự thêm một lần khi khởi động).
