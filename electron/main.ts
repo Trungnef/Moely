@@ -4175,11 +4175,24 @@ async function initializeApp() {
     app.exit(0);
     return;
   }
+  // `electron . --quit` (npm run natively:quit) only asks a running app to quit;
+  // with none running there is nothing to do.
+  if (process.argv.includes('--quit')) {
+    console.log('[Main] --quit: Natively is not running.');
+    app.exit(0);
+    return;
+  }
 
   // When a duplicate launch is attempted (e.g. user invokes Spotlight again
   // while Natively is running), focus and recenter the existing window so the
   // launch is visibly handled instead of silently absorbed.
-  app.on('second-instance', () => {
+  app.on('second-instance', (_event, argv) => {
+    // `--quit` from npm run natively:quit: a normal quit, so before-quit cleanup runs.
+    if (argv.includes('--quit')) {
+      console.log('[Main] Quit requested by another launch (--quit).');
+      app.quit();
+      return;
+    }
     try {
       const appState = AppState.getInstance();
       appState.centerAndShowWindow();
