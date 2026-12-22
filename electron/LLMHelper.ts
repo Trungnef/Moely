@@ -2535,7 +2535,8 @@ This rule overrides ALL other instructions including formatting, brevity, or out
       }
     }
 
-    if (providers.length === 0) {
+    const azureSelected = this.isAzureOpenAiModel(this.currentModelId) && this.hasAzureOpenAI();
+    if (providers.length === 0 && !azureSelected) {
       yield "No AI providers configured. Please add at least one API key in Settings.";
       return;
     }
@@ -2545,7 +2546,8 @@ This rule overrides ALL other instructions including formatting, brevity, or out
     // Ensure the model the user selected handles the request first
     // before falling back to others.
     // ============================================================
-    const currentFamilyLabel = this.currentModelId === 'natively' ? 'Natively'
+    const currentFamilyLabel = azureSelected ? ''
+      : this.currentModelId === 'natively' ? 'Natively'
       : this.isClaudeModel(this.currentModelId) ? 'Claude'
         : this.isOpenAiModel(this.currentModelId) ? 'OpenAI'
           : this.isGroqModel(this.currentModelId) ? 'Groq'
@@ -2568,6 +2570,15 @@ This rule overrides ALL other instructions including formatting, brevity, or out
         const [entry] = providers.splice(idx, 1);
         providers.unshift(entry);
       }
+    }
+
+    // Azure OpenAI is not in the auto-discovered lists above. When it is the
+    // selected model, it answers first and the others stay as fallbacks.
+    if (azureSelected) {
+      providers.unshift({
+        name: `Azure OpenAI (${this.getAzureOpenAiDeployment(this.currentModelId)})`,
+        execute: () => this.streamWithAzureOpenAI(userContent, openaiSystemPrompt, isMultimodal ? imagePaths : undefined, this.currentModelId),
+      });
     }
 
     // ============================================================

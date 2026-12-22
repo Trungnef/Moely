@@ -5,6 +5,7 @@
 import Database from 'better-sqlite3';
 import { Worker } from 'worker_threads';
 import path from 'path';
+import fs from 'fs';
 import { Chunk } from './SemanticChunker';
 import { DatabaseManager } from '../db/DatabaseManager';
 
@@ -49,8 +50,15 @@ export class VectorStore {
      */
     private getWorker(): Worker {
         if (!this.worker) {
-            // Resolve the compiled worker script path (dist-electron output)
-            const workerPath = path.join(__dirname, 'vectorSearchWorker.js');
+            // Resolve the compiled worker script path (dist-electron output).
+            // The esbuild build bundles this class into dist-electron/electron/main.js,
+            // so __dirname is dist-electron/electron while the worker is emitted
+            // at dist-electron/electron/rag/. A tsc build keeps it beside this file.
+            const candidates = [
+                path.join(__dirname, 'vectorSearchWorker.js'),
+                path.join(__dirname, 'rag', 'vectorSearchWorker.js'),
+            ];
+            const workerPath = candidates.find(p => fs.existsSync(p)) ?? candidates[0];
             this.worker = new Worker(workerPath);
 
             this.worker.on('message', (msg: { type: string; requestId: number; data?: any; error?: string }) => {

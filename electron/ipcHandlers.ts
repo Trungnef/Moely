@@ -3003,12 +3003,14 @@ export function initializeIpcHandlers(appState: AppState): void {
     const abortController = new AbortController();
     const queryKey = `meeting-${meetingId}`;
     activeRAGQueries.set(queryKey, abortController);
+    let sentChunk = false;
 
     try {
       const stream = ragManager.queryMeeting(meetingId, query, abortController.signal);
 
       for await (const chunk of stream) {
         if (abortController.signal.aborted) break;
+        sentChunk = true;
         event.sender.send("rag:stream-chunk", { meetingId, chunk });
       }
 
@@ -3021,6 +3023,10 @@ export function initializeIpcHandlers(appState: AppState): void {
         // If specific RAG failures, return fallback to use transcript window
         if (msg.includes('NO_RELEVANT_CONTEXT') || msg.includes('NO_MEETING_EMBEDDINGS')) {
           console.log(`[RAG] Query failed with '${msg}', falling back to regular chat`);
+          return { fallback: true };
+        }
+        if (!sentChunk) {
+          console.warn(`[RAG] Query failed before any answer ('${msg}'), falling back to regular chat`);
           return { fallback: true };
         }
 
@@ -3050,15 +3056,30 @@ export function initializeIpcHandlers(appState: AppState): void {
       return { fallback: true };
     }
 
+    // A custom mode (an interview profile, English mode, ...) answers through the
+    // regular chat, which carries the mode's instructions and documents and the
+    // selected model. The RAG prompt carries neither, so let that chat answer.
+    try {
+      const { ModesManager } = require('./services/ModesManager');
+      const activeMode = ModesManager.getInstance().getActiveMode();
+      if (activeMode && activeMode.templateType !== 'general') {
+        return { fallback: true };
+      }
+    } catch (modeErr: any) {
+      console.warn('[RAG] Could not read the active mode (non-fatal):', modeErr?.message);
+    }
+
     const abortController = new AbortController();
     const queryKey = `live-${Date.now()}`;
     activeRAGQueries.set(queryKey, abortController);
+    let sentChunk = false;
 
     try {
       const stream = ragManager.queryMeeting('live-meeting-current', query, abortController.signal);
 
       for await (const chunk of stream) {
         if (abortController.signal.aborted) break;
+        sentChunk = true;
         event.sender.send("rag:stream-chunk", { live: true, chunk });
       }
 
@@ -3071,6 +3092,12 @@ export function initializeIpcHandlers(appState: AppState): void {
         // If JIT RAG failed (no embeddings yet, no relevant context), fallback to regular chat
         if (msg.includes('NO_RELEVANT_CONTEXT') || msg.includes('NO_MEETING_EMBEDDINGS')) {
           console.log(`[RAG] JIT query failed with '${msg}', falling back to regular live chat`);
+          return { fallback: true };
+        }
+        // Nothing reached the user yet: let the regular chat answer instead of
+        // showing a RAG error under an empty message.
+        if (!sentChunk) {
+          console.warn(`[RAG] Live query failed before any answer ('${msg}'), falling back to regular live chat`);
           return { fallback: true };
         }
         console.error("[RAG] Live query error:", error);
