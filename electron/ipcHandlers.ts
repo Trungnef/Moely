@@ -443,7 +443,18 @@ export function initializeIpcHandlers(appState: AppState): void {
       // Identity probe short-circuit — bypasses the LLM entirely so small models can't
       // reframe the canned reply or misfire it on coding asks (the original bug).
       // Regex is `^...$` anchored, so non-probe questions cannot match.
-      if (!imagePaths?.length && typeof message === 'string') {
+      // Not in the overlay with an interview profile active: there "introduce yourself"
+      // is the interviewer's question, answered from the profile.
+      let modeChatActive = false;
+      if (options?.answerLength) {
+        try {
+          const { hasModeChat } = require('./llm/modeChat') as typeof import('./llm/modeChat');
+          modeChatActive = hasModeChat();
+        } catch (modeErr: any) {
+          console.warn('[IPC] Mode chat unavailable:', modeErr?.message);
+        }
+      }
+      if (!modeChatActive && !imagePaths?.length && typeof message === 'string') {
         const identityHit = CREATOR_PROBE_RE.test(message)
           ? "I was developed by Evin John."
           : (IDENTITY_PROBE_RE.test(message) ? "I'm Natively, an AI assistant." : null);
@@ -552,6 +563,21 @@ export function initializeIpcHandlers(appState: AppState): void {
           console.warn('[IPC] English mode chat context unavailable:', engErr?.message);
         }
       }
+      // Overlay chat with a custom mode (an interview profile, ...): answer from the mode's
+      // instructions and documents, like a heard question. The prompt already carries them.
+      let modeInPrompt = skipModeInjection;
+      if (modeChatActive && !skipModeInjection && options?.answerLength === 'chat' && !options?.skipSystemPrompt) {
+        try {
+          const { buildModeChatPrompt } = require('./llm/modeChat') as typeof import('./llm/modeChat');
+          const modePrompt = buildModeChatPrompt(llmHelper.getPromptTier() === 'tiny');
+          if (modePrompt) {
+            systemPromptOverride = modePrompt;
+            modeInPrompt = true;
+          }
+        } catch (modeErr: any) {
+          console.warn('[IPC] Mode chat prompt unavailable:', modeErr?.message);
+        }
+      }
 
       try {
         // Settings › General › Answer length: only the live overlay's answer
@@ -567,7 +593,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         }
 
         // USE streamChat which handles routing
-        const stream = llmHelper.streamChat(llmMessage, imagePaths, context, systemPromptOverride, options?.ignoreKnowledgeMode, skipModeInjection);
+        const stream = llmHelper.streamChat(llmMessage, imagePaths, context, systemPromptOverride, options?.ignoreKnowledgeMode, modeInPrompt);
 
         for await (const token of stream) {
           // Bail if a newer stream has taken over (user triggered a new request)
