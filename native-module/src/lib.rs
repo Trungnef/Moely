@@ -751,3 +751,73 @@ impl napi::Task for OutputRouteProbeTask {
 pub fn probe_output_routes() -> napi::bindgen_prelude::AsyncTask<OutputRouteProbeTask> {
     napi::bindgen_prelude::AsyncTask::new(OutputRouteProbeTask)
 }
+
+#[napi(object)]
+pub struct AudioEndpoint {
+    /// WASAPI endpoint id.
+    pub id: String,
+    /// Friendly name; for inputs, the id MicrophoneCapture accepts.
+    pub name: String,
+    /// Windows EndpointFormFactor: 1 speakers, 3 headphones, 5 headset, 10 unknown.
+    pub form_factor: u32,
+    pub bluetooth: bool,
+}
+
+#[napi(object)]
+pub struct AudioRouteInfo {
+    pub default_output_id: String,
+    pub default_input_id: String,
+    pub outputs: Vec<AudioEndpoint>,
+    pub inputs: Vec<AudioEndpoint>,
+}
+
+/// On a libuv worker for the same reason as OutputRouteProbeTask.
+pub struct AudioRouteTask;
+
+impl napi::Task for AudioRouteTask {
+    type Output = AudioRouteInfo;
+    type JsValue = AudioRouteInfo;
+
+    fn compute(&mut self) -> napi::Result<Self::Output> {
+        #[cfg(target_os = "windows")]
+        {
+            let route = speaker::windows::describe_audio_route();
+            let convert = |list: Vec<speaker::windows::EndpointInfo>| {
+                list.into_iter()
+                    .map(|e| AudioEndpoint {
+                        id: e.id,
+                        name: e.name,
+                        form_factor: e.form_factor,
+                        bluetooth: e.bluetooth,
+                    })
+                    .collect()
+            };
+            Ok(AudioRouteInfo {
+                default_output_id: route.default_output_id,
+                default_input_id: route.default_input_id,
+                outputs: convert(route.outputs),
+                inputs: convert(route.inputs),
+            })
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            Ok(AudioRouteInfo {
+                default_output_id: String::new(),
+                default_input_id: String::new(),
+                outputs: Vec::new(),
+                inputs: Vec::new(),
+            })
+        }
+    }
+
+    fn resolve(&mut self, _env: napi::Env, output: Self::Output) -> napi::Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+/// Windows: the active audio devices, what kind each is (headphones, speakers,
+/// Bluetooth) and the current defaults. Empty elsewhere.
+#[napi(ts_return_type = "Promise<AudioRouteInfo>")]
+pub fn describe_audio_route() -> napi::bindgen_prelude::AsyncTask<AudioRouteTask> {
+    napi::bindgen_prelude::AsyncTask::new(AudioRouteTask)
+}

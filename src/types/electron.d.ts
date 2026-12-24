@@ -143,6 +143,8 @@ export interface ElectronAPI {
   generateSuggestion: (context: string, lastQuestion: string) => Promise<{ suggestion: string }>
   getInputDevices: () => Promise<Array<{ id: string; name: string }>>
   getOutputDevices: () => Promise<Array<{ id: string; name: string }>>
+  getAudioRoute: () => Promise<{ kind: 'headphones' | 'speakers' | 'unknown'; outputName: string; micName: string; autoOutput: boolean; autoInput: boolean } | null>
+  onAudioRouteChanged: (callback: (route: { kind: 'headphones' | 'speakers' | 'unknown'; outputName: string; micName: string; autoOutput: boolean; autoInput: boolean }) => void) => () => void
   setRecognitionLanguage: (key: string) => Promise<{ success: boolean; error?: string }>
   getAiResponseLanguages: () => Promise<Array<{ label: string; code: string }>>
   setAiResponseLanguage: (language: string) => Promise<{ success: boolean; error?: string }>

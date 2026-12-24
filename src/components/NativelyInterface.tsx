@@ -666,6 +666,10 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         return () => unsub?.();
     }, []);
 
+    // Which device the interviewer is heard on; main sends it when it changes.
+    const [audioRoute, setAudioRoute] = useState<Awaited<ReturnType<typeof window.electronAPI.getAudioRoute>>>(null);
+    useEffect(() => window.electronAPI?.onAudioRouteChanged?.(setAudioRoute), []);
+
     const systemAudioWarningTitle = (() => {
         const text = systemAudioWarning?.toLowerCase() || '';
         if (text.includes('screen recording') || text.includes('permission denied') || text.includes('tcc')) {
@@ -3100,6 +3104,7 @@ Provide only the answer, nothing else.`;
                             onQuit={() => onEndMeeting ? onEndMeeting() : window.electronAPI.quitApp()}
                             appearance={appearance}
                             onLogoClick={() => window.electronAPI?.setWindowMode?.('launcher')}
+                            audioRoute={audioRoute}
                         />
                         <motion.div
                             ref={shellRef}

@@ -118,6 +118,8 @@ interface ElectronAPI {
   generateSuggestion: (context: string, lastQuestion: string) => Promise<{ suggestion: string }>
   getInputDevices: () => Promise<Array<{ id: string; name: string }>>
   getOutputDevices: () => Promise<Array<{ id: string; name: string }>>
+  getAudioRoute: () => Promise<{ kind: 'headphones' | 'speakers' | 'unknown'; outputName: string; micName: string; autoOutput: boolean; autoInput: boolean } | null>
+  onAudioRouteChanged: (callback: (route: { kind: 'headphones' | 'speakers' | 'unknown'; outputName: string; micName: string; autoOutput: boolean; autoInput: boolean }) => void) => () => void
   setRecognitionLanguage: (key: string) => Promise<{ success: boolean; error?: string }>
   getAiResponseLanguages: () => Promise<Array<{ label: string; code: string }>>
   setAiResponseLanguage: (language: string) => Promise<{ success: boolean; error?: string }>
@@ -780,6 +782,12 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getNativeAudioStatus: () => ipcRenderer.invoke("native-audio-status"),
   getInputDevices: () => ipcRenderer.invoke("get-input-devices"),
   getOutputDevices: () => ipcRenderer.invoke("get-output-devices"),
+  getAudioRoute: () => ipcRenderer.invoke("get-audio-route"),
+  onAudioRouteChanged: (callback: (route: { kind: 'headphones' | 'speakers' | 'unknown'; outputName: string; micName: string; autoOutput: boolean; autoInput: boolean }) => void) => {
+    const subscription = (_: any, route: any) => callback(route);
+    ipcRenderer.on('audio-route-changed', subscription);
+    return () => { ipcRenderer.removeListener('audio-route-changed', subscription); };
+  },
   setRecognitionLanguage: (key: string) => ipcRenderer.invoke("set-recognition-language", key),
   getAiResponseLanguages: () => ipcRenderer.invoke("get-ai-response-languages"),
   setAiResponseLanguage: (language: string) => ipcRenderer.invoke("set-ai-response-language", language),

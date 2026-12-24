@@ -1,4 +1,4 @@
-import { ChevronUp, ChevronDown } from "lucide-react";
+import { ChevronUp, ChevronDown, Headphones, Volume2 } from "lucide-react";
 import icon from "../icon.png";
 import type { OverlayAppearance } from "../../lib/overlayAppearance";
 
@@ -8,6 +8,8 @@ interface TopPillProps {
     onQuit: () => void;
     appearance: OverlayAppearance;
     onLogoClick?: () => void;
+    /** Where Natively hears the interviewer (Windows). */
+    audioRoute?: { kind: 'headphones' | 'speakers' | 'unknown'; outputName: string; micName: string; autoOutput: boolean } | null;
 }
 
 export default function TopPill({
@@ -16,7 +18,9 @@ export default function TopPill({
     onQuit,
     appearance,
     onLogoClick,
+    audioRoute,
 }: TopPillProps) {
+    const RouteIcon = audioRoute?.kind === 'headphones' ? Headphones : Volume2;
     return (
         <div className="flex justify-center mt-2 select-none z-50">
             <div
@@ -81,6 +85,15 @@ export default function TopPill({
                     </span>
                     <span className="tracking-wide opacity-80 group-hover:opacity-100">{expanded ? "Hide" : "Show"}</span>
                 </button>
+
+                {audioRoute?.outputName && (
+                    <span
+                        className="flex items-center overlay-text-primary opacity-60"
+                        title={`Interviewer: ${audioRoute.outputName}${audioRoute.autoOutput ? ' (automatic)' : ' (fixed in Settings)'}\nYour mic: ${audioRoute.micName}`}
+                    >
+                        <RouteIcon className="w-3.5 h-3.5" />
+                    </span>
+                )}
 
                 {/* STOP / QUIT BUTTON */}
                 <button

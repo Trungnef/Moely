@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from "react" // forcing refresh
+import { getDevicePref } from "./lib/audioDevicePrefs"
 import { QueryClient, QueryClientProvider } from "react-query"
 import { ToastProvider, ToastViewport } from "./components/ui/toast"
 import NativelyInterface from "./components/NativelyInterface"
@@ -225,8 +226,8 @@ const App: React.FC = () => {
   const handleStartMeeting = async () => {
     try {
       localStorage.setItem('natively_last_meeting_start', Date.now().toString());
-      const inputDeviceId = localStorage.getItem('preferredInputDeviceId');
-      let outputDeviceId = localStorage.getItem('preferredOutputDeviceId');
+      const inputDeviceId = getDevicePref('input');
+      let outputDeviceId = getDevicePref('output');
       const useExperimentalSck = localStorage.getItem('useExperimentalSckBackend') === 'true';
 
       // Override output device ID to force SCK if experimental mode is enabled

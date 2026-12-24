@@ -23,23 +23,22 @@
 //       QUIET_AFTER_SIGNAL_MS if it has — it was demonstrably the right device,
 //         and an interviewer is routinely silent for longer than QUIET_MS while
 //         the candidate answers, so a ringtone or a clip elsewhere in that gap
-//         must not move it.
+//         should not move it.
 //
 // What it does with that evidence:
-//   - 'switch' only when the capture has never carried signal, the user has
-//     not picked an output device, and the playing endpoint is one of Windows'
-//     role defaults (console or communications) — the documented VoIP case;
-//     main.ts re-targets the capture.
-//   - 'warn' otherwise (an explicit Settings choice is honored, a non-default
-//     device is too ambiguous to follow silently, and a capture that has worked
-//     is not moved on circumstantial evidence); main.ts shows a banner naming
-//     both devices.
-// A 'switch' to a device is not repeated for SWITCH_COOLDOWN_MS (no ping-pong);
-// a 'warn' for a device is shown once per meeting.
+//   - 'switch' when the output device is Automatic: main.ts re-targets the
+//     capture to the device that is playing, whichever it is (a headset picked
+//     inside Teams/Zoom is often not a Windows default). Moving away from a
+//     device that had worked remembers it as home, and going back home only
+//     needs QUIET_MS: a wrong move costs seconds, not the rest of the question.
+//   - 'warn' when the user picked an output device in Settings: that choice is
+//     honored; main.ts shows a banner naming both devices.
+// A 'switch' to a device is not repeated for SWITCH_COOLDOWN_MS (no ping-pong;
+// going home is exempt); a 'warn' for a device is shown once per meeting.
 
 export const MIN_PEAK = 0.02; // ≈ -34 dBFS: speech or music, not meter noise
-export const QUIET_MS = 6_000;
-export const QUIET_AFTER_SIGNAL_MS = 30_000;
+export const QUIET_MS = 3_000;
+export const QUIET_AFTER_SIGNAL_MS = 15_000;
 export const WINDOW_MS = 5_000;
 export const HITS_REQUIRED = 3;
 export const SWITCH_COOLDOWN_MS = 60_000;
@@ -53,10 +52,6 @@ export interface OutputRouteObservation {
   capturedId: string;
   /** The user picked an output device in Settings. */
   explicit: boolean;
-  /** eConsole default render endpoint. */
-  defaultId: string;
-  /** eCommunications default render endpoint. */
-  commsId: string;
   peaks: { id: string; peak: number }[];
 }
 
@@ -71,11 +66,14 @@ export class OutputRouteMismatchDetector {
   private switchedAt = new Map<string, number>();
   /** devices already warned about this meeting */
   private warned = new Set<string>();
+  /** the device that had carried the meeting before the last 'switch' */
+  private home: string | null = null;
 
   reset(): void {
     this.hits = new Map();
     this.switchedAt = new Map();
     this.warned = new Set();
+    this.home = null;
   }
 
   observe(s: OutputRouteObservation): OutputRouteDecision {
@@ -88,10 +86,9 @@ export class OutputRouteMismatchDetector {
       this.hits.set(p.id, times);
     }
 
-    const quietNeeded = s.heardSignal ? QUIET_AFTER_SIGNAL_MS : QUIET_MS;
-    const quiet = s.quietSinceMs > 0 && s.nowMs - s.quietSinceMs >= quietNeeded;
+    const quietMs = s.quietSinceMs > 0 ? s.nowMs - s.quietSinceMs : 0;
     const capturedPlaying = (s.peaks.find((p) => p.id === s.capturedId)?.peak ?? 0) >= MIN_PEAK;
-    if (!quiet || !s.capturedId || capturedPlaying) return none;
+    if (quietMs < QUIET_MS || !s.capturedId || capturedPlaying) return none;
 
     let best: { id: string; recent: number } | null = null;
     for (const [id, times] of this.hits) {
@@ -99,11 +96,13 @@ export class OutputRouteMismatchDetector {
       if (recent >= HITS_REQUIRED && (!best || recent > best.recent)) best = { id, recent };
     }
     if (!best) return none;
+    const goingHome = !s.explicit && best.id === this.home;
+    if (s.heardSignal && !goingHome && quietMs < QUIET_AFTER_SIGNAL_MS) return none;
 
-    const roleDefault = best.id === s.defaultId || best.id === s.commsId;
-    if (!s.heardSignal && !s.explicit && roleDefault) {
+    if (!s.explicit) {
       const last = this.switchedAt.get(best.id);
-      if (last !== undefined && s.nowMs - last < SWITCH_COOLDOWN_MS) return none;
+      if (!goingHome && last !== undefined && s.nowMs - last < SWITCH_COOLDOWN_MS) return none;
+      this.home = !goingHome && s.heardSignal ? s.capturedId : null;
       this.switchedAt.set(best.id, s.nowMs);
       this.hits.delete(best.id);
       return { type: 'switch', deviceId: best.id };

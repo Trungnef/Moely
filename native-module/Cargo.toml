@@ -57,5 +57,7 @@ windows = { version = "0.52.0", features = [
     "Win32_System_Variant",
     "Win32_System_Com",
     "Win32_System_Threading",
+    # Win32_UI_Shell_PropertiesSystem — IPropertyStore: headphones vs speakers.
+    "Win32_UI_Shell_PropertiesSystem",
 ] }
 tracing = "0.1.44"

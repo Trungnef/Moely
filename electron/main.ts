@@ -175,6 +175,7 @@ import { MicrophoneCapture } from "./audio/MicrophoneCapture"
 import { AudioDevices } from "./audio/AudioDevices"
 import { loadNativeModule } from "./audio/nativeModuleLoader"
 import { OutputRouteMismatchDetector } from "./audio/outputRouteMismatch"
+import { autoMicKey, describeRoute, pickAutoMic, type AudioRouteInfo, type AudioRouteStatus } from "./audio/audioRoute"
 import { GoogleSTT } from "./audio/GoogleSTT"
 import { RestSTT } from "./audio/RestSTT"
 import { DeepgramStreamingSTT } from "./audio/DeepgramStreamingSTT"
@@ -1663,6 +1664,7 @@ export class AppState {
 
       if (!this.microphoneCapture) {
         this.microphoneCapture = new MicrophoneCapture();
+        this._boundMicKey = null;
         this.wireMicCapture(this.microphoneCapture);
       }
 
@@ -1828,7 +1830,8 @@ export class AppState {
       this.microphoneCapture = null;
     }
     try {
-      this.microphoneCapture = new MicrophoneCapture(this._lastRequestedInputDeviceId);
+      this.microphoneCapture = new MicrophoneCapture(this._lastRequestedInputDeviceId ?? this._autoMicId);
+      this._boundMicKey = this._lastRequestedInputDeviceId ?? this._autoMicId ?? null;
       this._micSttRateApplied = false;
       this.wireMicCapture(this.microphoneCapture, '(Resume)');
       this.microphoneCapture.start();
@@ -1980,7 +1983,14 @@ export class AppState {
     // WASAPI device contention, CPAL stream open). The common case — user
     // starts a second meeting with the same mic/speakers — hits this path.
     let wantedInput = this.normalizeDeviceId(inputDeviceId);
-    const wantedOutput = this.normalizeDeviceId(outputDeviceId);
+    let wantedOutput = this.normalizeDeviceId(outputDeviceId);
+    const route = await this.readAudioRoute();
+    if (wantedOutput && route && !route.outputs.some((d) => d.id === wantedOutput)) {
+      // The headphones chosen in Settings are not connected. The native capture
+      // would fall back to the default but never follow it: run as Automatic.
+      console.log('[AudioRoute] The chosen output device is not connected — using Automatic.');
+      wantedOutput = undefined;
+    }
 
     // Auto-fallback for the "same device on both sides" conflict (most common
     // with AirPods used for both listening and the meeting mic). macOS won't
@@ -2012,11 +2022,22 @@ export class AppState {
       }
     }
 
+    // Input on Automatic: which mic to open depends on what is plugged in now
+    // (undefined = the Windows default mic).
+    const autoMicId = route && !wantedInput ? pickAutoMic(route) : undefined;
+    const autoMicUnchanged = this._autoMicId === autoMicId;
+    this._autoMicId = autoMicId;
+    this._boundMicKey = route && !wantedInput ? autoMicKey(route) : null;
+
     if (
       this.systemAudioCapture &&
       this.microphoneCapture &&
       this._lastRequestedInputDeviceId === wantedInput &&
-      this._lastRequestedOutputDeviceId === wantedOutput
+      this._lastRequestedOutputDeviceId === wantedOutput &&
+      autoMicUnchanged &&
+      // The route-mismatch watcher may have left the capture bound to the
+      // device the previous meeting played on.
+      this.systemAudioCapture.getRequestedDeviceId() === (wantedOutput ?? null)
     ) {
       console.log('[Main] Audio reconfigure skipped — device IDs unchanged.');
       return;
@@ -2085,14 +2106,14 @@ export class AppState {
 
     try {
       console.log('[Main] Initializing MicrophoneCapture...');
-      this.microphoneCapture = new MicrophoneCapture(wantedInput);
+      this.microphoneCapture = new MicrophoneCapture(wantedInput ?? autoMicId);
       this._micSttRateApplied = false;
       this.wireMicCapture(this.microphoneCapture, '(Reconfigured)');
       console.log('[Main] MicrophoneCapture initialized.');
       this.broadcastDeviceSelection({
         kind: 'input',
         requested: wantedInput || null,
-        actual: wantedInput || 'default',
+        actual: wantedInput || autoMicId || 'default',
         fellBack: false,
       });
     } catch (err) {
@@ -2374,6 +2395,10 @@ export class AppState {
   private startDefaultOutputWatcher(): void {
     if (this._defaultOutputWatcherInterval) return; // already running
     const NativeModule: any = loadNativeModule();
+    if (process.platform === 'win32' && typeof NativeModule?.describeAudioRoute === 'function') {
+      this.startAudioRouteWatcher();
+      return;
+    }
     if (!NativeModule || typeof NativeModule.getDefaultOutputDeviceId !== 'function') {
       // Older binary without the export — silently skip; the rest of the
       // pipeline still works, just without auto-recovery on route changes.
@@ -2420,6 +2445,121 @@ export class AppState {
     }
     this._lastObservedDefaultOutputId = null;
     this.stopOutputRouteMismatchWatcher();
+  }
+
+  // ── Automatic audio devices (Windows) ─────────────────────────────────────
+  // Plugging in headphones moves the meeting to another output device and often
+  // changes the default mic. While Input / Output are on Automatic, the captures
+  // follow. outputRouteMismatch.ts covers the other half: a meeting app that
+  // plays on a device that is not the Windows default.
+  private static readonly AUDIO_ROUTE_POLL_MS = 1500;
+  private _audioRouteReadInFlight = false;
+  /** Mic that Automatic chose instead of the Windows default (see pickAutoMic). */
+  private _autoMicId: string | undefined = undefined;
+  /** autoMicKey() of the open mic; null = opened on whatever is current. */
+  private _boundMicKey: string | null = null;
+  private _lastAudioRouteStatus = '';
+
+  /** Active devices and defaults; null when unavailable or Windows is slow to answer. */
+  private async readAudioRoute(): Promise<AudioRouteInfo | null> {
+    const NativeModule: any = loadNativeModule();
+    if (process.platform !== 'win32' || typeof NativeModule?.describeAudioRoute !== 'function') return null;
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const route: AudioRouteInfo | null = await Promise.race([
+        NativeModule.describeAudioRoute(),
+        new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), 2000); }),
+      ]);
+      // No devices at all is a failed read (or nothing to follow) either way.
+      return route && (route.outputs.length || route.inputs.length) ? route : null;
+    } catch (err) {
+      console.warn('[AudioRoute] Reading the audio devices failed:', err);
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private startAudioRouteWatcher(): void {
+    this._lastAudioRouteStatus = '';
+    this._lastObservedDefaultOutputId = null;
+    const tick = () => {
+      this.checkAudioRoute().catch((err) => console.warn('[AudioRoute] Check failed:', err));
+    };
+    this._defaultOutputWatcherInterval = setInterval(tick, AppState.AUDIO_ROUTE_POLL_MS);
+    tick();
+  }
+
+  private async checkAudioRoute(): Promise<void> {
+    if (this._audioRouteReadInFlight || !this.isMeetingActive) return;
+    this._audioRouteReadInFlight = true;
+    let route: AudioRouteInfo | null;
+    try {
+      route = await this.readAudioRoute();
+    } finally {
+      this._audioRouteReadInFlight = false;
+    }
+    if (!route || this._isQuitting || !this.isMeetingActive || !this._defaultOutputWatcherInterval) return;
+
+    if (!this._lastRequestedOutputDeviceId && route.defaultOutputId && this.systemAudioCapture
+      && !this._defaultOutputSwitchInProgress && !this._systemAudioRecoveryInProgress) {
+      const previous = this._lastObservedDefaultOutputId;
+      this._lastObservedDefaultOutputId = route.defaultOutputId;
+      if (previous && previous !== route.defaultOutputId
+        && this.systemAudioCapture.getRequestedDeviceId() !== route.defaultOutputId) {
+        console.log(`[AudioRoute] Default output changed: ${previous} → ${route.defaultOutputId}. Moving the interviewer capture.`);
+        this._outputRouteMismatch.reset();
+        await this.handleDefaultOutputChanged();
+      }
+    }
+
+    if (!this._lastRequestedInputDeviceId && this.microphoneCapture && !this._micRecoveryInProgress) {
+      const key = autoMicKey(route);
+      if (this._boundMicKey !== null && this._boundMicKey !== key) this.switchAutoMic(pickAutoMic(route));
+      this._autoMicId = pickAutoMic(route);
+      this._boundMicKey = key;
+    }
+
+    const status = this.audioRouteStatus(route);
+    const serialized = JSON.stringify(status);
+    if (serialized !== this._lastAudioRouteStatus) {
+      this._lastAudioRouteStatus = serialized;
+      console.log('[AudioRoute] Listening on:', status);
+      this.broadcast('audio-route-changed', status);
+    }
+  }
+
+  private switchAutoMic(deviceId: string | undefined): void {
+    let fresh: MicrophoneCapture;
+    try {
+      fresh = new MicrophoneCapture(deviceId);
+    } catch (err) {
+      // The old mic is still open: keep it rather than losing the user's voice.
+      console.warn('[AudioRoute] Could not open the new microphone, keeping the current one:', err);
+      return;
+    }
+    console.log(`[AudioRoute] Microphone changed to ${deviceId ?? 'the Windows default'}.`);
+    this.microphoneCapture?.destroy();
+    this.microphoneCapture = fresh;
+    this._micSttRateApplied = false;
+    this._micRecoveryAttempts = 0;
+    this.wireMicCapture(fresh, '(AutoMic)');
+    fresh.start();
+  }
+
+  private audioRouteStatus(route: AudioRouteInfo): AudioRouteStatus {
+    return describeRoute(route, {
+      outputId: this.isMeetingActive ? this.systemAudioCapture?.getRequestedDeviceId() : null,
+      inputName: this.isMeetingActive ? this._lastRequestedInputDeviceId : null,
+      autoOutput: !this._lastRequestedOutputDeviceId,
+      autoInput: !this._lastRequestedInputDeviceId,
+    });
+  }
+
+  /** For the overlay and Settings: what is plugged in and what Automatic uses now. */
+  public async getAudioRouteStatus(): Promise<AudioRouteStatus | null> {
+    const route = await this.readAudioRoute();
+    return route && this.audioRouteStatus(route);
   }
 
   // ── Output-route mismatch (Windows; ported from upstream 754d27e2) ─────────
@@ -2483,7 +2623,7 @@ export class AppState {
     if (this._isQuitting || !this.isMeetingActive || this.systemAudioCapture !== capture) return;
     if (this._defaultOutputSwitchInProgress || this._systemAudioRecoveryInProgress) return;
 
-    const { peaks, defaultId, commsId } = probe;
+    const { peaks, defaultId } = probe;
     const capturedId = capture.getRequestedDeviceId() || defaultId;
     const decision = this._outputRouteMismatch.observe({
       nowMs: Date.now(),
@@ -2491,8 +2631,6 @@ export class AppState {
       heardSignal: this._systemAudioHeardSignal,
       capturedId,
       explicit: !!this._lastRequestedOutputDeviceId,
-      defaultId,
-      commsId,
       peaks,
     });
     if (decision.type === 'none') return;
@@ -2511,7 +2649,7 @@ export class AppState {
       });
       return;
     }
-    const message = `Audio is playing on ${playing}, but Natively is listening to ${listening}. Choose ${playing} as the output device in Settings → Audio.`;
+    const message = `Audio is playing on ${playing}, but Natively is listening to ${listening}. Set the output device to Automatic in Settings → Audio.`;
     console.warn(`[OutputRouteMismatch] ${message}`);
     this.broadcast('audio-capture-failed', {
       channel: 'system',
@@ -2610,9 +2748,11 @@ export class AppState {
           this.microphoneCapture = null;
         }
         this._micSttRateApplied = false;
+        // Whatever this opens is current: the route watcher must not redo it.
+        this._boundMicKey = null;
 
         try {
-          this.microphoneCapture = new MicrophoneCapture(this._lastRequestedInputDeviceId);
+          this.microphoneCapture = new MicrophoneCapture(this._lastRequestedInputDeviceId ?? this._autoMicId);
         } catch (createErr) {
           console.warn('[MicRecovery] Saved device unavailable on recovery, falling back to default.', createErr);
           this.microphoneCapture = new MicrophoneCapture();
@@ -2901,6 +3041,11 @@ export class AppState {
         // Check for audio configuration preference
         if (metadata?.audio) {
           await this.reconfigureAudio(metadata.audio.inputDeviceId, metadata.audio.outputDeviceId);
+          // Reading the devices is async: the user may have pressed Stop meanwhile.
+          if (!this.isMeetingActive) {
+            console.warn('[Main] Meeting ended while audio was being configured — aborting init.');
+            return;
+          }
         }
 
         // LAZY INIT: Ensure pipeline is ready (if not reconfigured above)

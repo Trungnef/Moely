@@ -19,6 +19,23 @@ export interface AudioDeviceInfo {
   name: string
 }
 
+export interface AudioEndpoint {
+  /** WASAPI endpoint id. */
+  id: string
+  /** Friendly name; for inputs, the id MicrophoneCapture accepts. */
+  name: string
+  /** Windows EndpointFormFactor: 1 speakers, 3 headphones, 5 headset, 10 unknown. */
+  formFactor: number
+  bluetooth: boolean
+}
+
+export interface AudioRouteInfo {
+  defaultOutputId: string
+  defaultInputId: string
+  outputs: Array<AudioEndpoint>
+  inputs: Array<AudioEndpoint>
+}
+
 /**
  * Deactivates a Dodo Payments license activation instance.
  *
@@ -30,6 +47,12 @@ export interface AudioDeviceInfo {
  * file even on network failure (fail-safe: local removal always happens).
  */
 export declare function deactivateDodoKey(licenseKey: string, instanceId: string): Promise<unknown>
+
+/**
+ * Windows: the active audio devices, what kind each is (headphones, speakers,
+ * Bluetooth) and the current defaults. Empty elsewhere.
+ */
+export declare function describeAudioRoute(): Promise<AudioRouteInfo>
 
 /**
  * Returns the platform-native ID of the current default output device.

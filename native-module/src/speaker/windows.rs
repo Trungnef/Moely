@@ -223,6 +223,116 @@ pub fn output_device_peaks() -> Vec<(String, f32)> {
     }
 }
 
+/// One active endpoint as Windows describes it: enough for JS to tell
+/// headphones from speakers and a Bluetooth headset mic from a built-in one.
+pub struct EndpointInfo {
+    pub id: String,
+    /// PKEY_Device_FriendlyName — for capture endpoints the same string cpal
+    /// uses as the device name, so it can be passed to MicrophoneCapture.
+    pub name: String,
+    /// EndpointFormFactor (1 speakers, 3 headphones, 5 headset, ...); 10 = unknown.
+    pub form_factor: u32,
+    pub bluetooth: bool,
+}
+
+pub struct AudioRoute {
+    pub default_output_id: String,
+    pub default_input_id: String,
+    pub outputs: Vec<EndpointInfo>,
+    pub inputs: Vec<EndpointInfo>,
+}
+
+/// The active endpoints and the eConsole defaults (the role cpal and the
+/// loopback both use). Opens no stream. Empty on any COM failure.
+pub fn describe_audio_route() -> AudioRoute {
+    let _com = ComGuard::enter();
+    let mut route = AudioRoute {
+        default_output_id: String::new(),
+        default_input_id: String::new(),
+        outputs: Vec::new(),
+        inputs: Vec::new(),
+    };
+    unsafe {
+        use windows::Win32::Media::Audio::{
+            eCapture, eConsole, eRender, EDataFlow, IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
+        };
+        use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+
+        let Ok(enumerator) = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL) else {
+            return route;
+        };
+        let default_id = |flow: EDataFlow| {
+            enumerator
+                .GetDefaultAudioEndpoint(flow, eConsole)
+                .ok()
+                .and_then(|d| d.GetId().ok())
+                .and_then(|p| take_device_id(p))
+                .unwrap_or_default()
+        };
+        let list = |flow: EDataFlow| {
+            let mut out = Vec::new();
+            let Ok(collection) = enumerator.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE) else {
+                return out;
+            };
+            for i in 0..collection.GetCount().unwrap_or(0) {
+                let Ok(device) = collection.Item(i) else { continue };
+                if let Some(info) = endpoint_info(&device) {
+                    out.push(info);
+                }
+            }
+            out
+        };
+        route.default_output_id = default_id(eRender);
+        route.default_input_id = default_id(eCapture);
+        route.outputs = list(eRender);
+        route.inputs = list(eCapture);
+    }
+    route
+}
+
+unsafe fn endpoint_info(device: &windows::Win32::Media::Audio::IMMDevice) -> Option<EndpointInfo> {
+    use windows::core::GUID;
+    use windows::Win32::Media::Audio::PKEY_AudioEndpoint_FormFactor;
+    use windows::Win32::System::Com::STGM_READ;
+    use windows::Win32::System::Variant::VT_UI4;
+    use windows::Win32::UI::Shell::PropertiesSystem::PROPERTYKEY;
+
+    const DEVICE_PROPS: GUID = GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0);
+    const DEVICE_INTERFACE_PROPS: GUID = GUID::from_u128(0x026e516e_b814_414b_83cd_856d6fef4822);
+    const FRIENDLY_NAME: PROPERTYKEY = PROPERTYKEY { fmtid: DEVICE_PROPS, pid: 14 };
+    const ENUMERATOR_NAME: PROPERTYKEY = PROPERTYKEY { fmtid: DEVICE_PROPS, pid: 24 };
+    const INTERFACE_NAME: PROPERTYKEY = PROPERTYKEY { fmtid: DEVICE_INTERFACE_PROPS, pid: 2 };
+    // Undocumented MMDevice properties; absent ones read as "".
+    const MMDEVICE_PROPS: GUID = GUID::from_u128(0xb3f8fa53_0004_438e_9003_51a46e139bfc);
+    const ADAPTER_NAME: PROPERTYKEY = PROPERTYKEY { fmtid: MMDEVICE_PROPS, pid: 6 };
+    const SOURCE_DEVICE: PROPERTYKEY = PROPERTYKEY { fmtid: MMDEVICE_PROPS, pid: 39 };
+
+    let id = take_device_id(device.GetId().ok()?)?;
+    let store = device.OpenPropertyStore(STGM_READ).ok()?;
+    let text = |key: &PROPERTYKEY| -> String {
+        use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PropVariantToStringAlloc};
+        let Ok(mut value) = store.GetValue(key) else { return String::new() };
+        let out = PropVariantToStringAlloc(&value).ok().and_then(|p| take_device_id(p)).unwrap_or_default();
+        let _ = PropVariantClear(&mut value);
+        out
+    };
+    let form_factor = store
+        .GetValue(&PKEY_AudioEndpoint_FormFactor)
+        .ok()
+        .filter(|v| v.Anonymous.Anonymous.vt == VT_UI4)
+        .map(|v| v.Anonymous.Anonymous.Anonymous.ulVal)
+        .unwrap_or(10);
+    let name = text(&FRIENDLY_NAME);
+    // Microsoft's stack enumerates Bluetooth endpoints as BTHENUM / BTHHFENUM.
+    // Intel's audio offload driver hides that (enumerator INTELAUDIO, the
+    // headset's own name): there the adapter name and the source device path say it.
+    let origin = [&ENUMERATOR_NAME, &INTERFACE_NAME, &ADAPTER_NAME, &SOURCE_DEVICE]
+        .map(|key| text(key).to_lowercase())
+        .join(" ");
+    let bluetooth = ["bthenum", "bthhfenum", "bluetooth", "hands-free"].iter().any(|m| origin.contains(m));
+    Some(EndpointInfo { id, name, form_factor, bluetooth })
+}
+
 impl SpeakerInput {
     pub fn new(device_id: Option<String>) -> Result<Self> {
         let device_id = device_id.filter(|id| !id.is_empty() && id != "default");

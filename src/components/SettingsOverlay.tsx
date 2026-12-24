@@ -8,6 +8,7 @@ import {
     Sparkles, Pencil, Briefcase, Building2, Search, MapPin, CheckCircle, HelpCircle, Zap, SlidersHorizontal, PointerOff,
     Star, AlertCircle, Gift, Smartphone, Cpu, AlignLeft
 } from 'lucide-react';
+import { AUTO_DEVICE, getDevicePref, setDevicePref } from '../lib/audioDevicePrefs';
 import { analytics } from '../lib/analytics/analytics.service';
 import { AboutSection } from './AboutSection';
 import { HelpSettings } from './settings/HelpSettings';
@@ -864,6 +865,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
     const [outputDevices, setOutputDevices] = useState<MediaDeviceInfo[]>([]);
     const [selectedInput, setSelectedInput] = useState('');
     const [selectedOutput, setSelectedOutput] = useState('');
+    const [audioRoute, setAudioRoute] = useState<Awaited<ReturnType<typeof window.electronAPI.getAudioRoute>>>(null);
     const [micLevel, setMicLevel] = useState(0);
     const [systemLevel, setSystemLevel] = useState(0);
     const [diagRunning, setDiagRunning] = useState(false);
@@ -1245,24 +1247,20 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
                         toJSON: () => d
                     }));
 
-                    setInputDevices(formatDevices(inputs));
-                    setOutputDevices(formatDevices(outputs));
+                    // Automatic first: main follows headphones / speakers while it is chosen.
+                    const withAuto = (devs: any[]) => [
+                        { id: AUTO_DEVICE, name: 'Automatic (recommended)' },
+                        ...devs.filter(d => d.id !== AUTO_DEVICE),
+                    ];
+                    setInputDevices(formatDevices(withAuto(inputs)));
+                    setOutputDevices(formatDevices(withAuto(outputs)));
 
                     // Load saved preferences
-                    const savedInput = localStorage.getItem('preferredInputDeviceId');
-                    const savedOutput = localStorage.getItem('preferredOutputDeviceId');
-
-                    if (savedInput && inputs.find((d: any) => d.id === savedInput)) {
-                        setSelectedInput(savedInput);
-                    } else if (inputs.length > 0 && !selectedInput) {
-                        setSelectedInput(inputs[0].id);
-                    }
-
-                    if (savedOutput && outputs.find((d: any) => d.id === savedOutput)) {
-                        setSelectedOutput(savedOutput);
-                    } else if (outputs.length > 0 && !selectedOutput) {
-                        setSelectedOutput(outputs[0].id);
-                    }
+                    // A chosen device that is not connected runs as Automatic until it is back.
+                    const savedInput = getDevicePref('input');
+                    const savedOutput = getDevicePref('output');
+                    setSelectedInput(inputs.some((d: any) => d.id === savedInput) ? savedInput : AUTO_DEVICE);
+                    setSelectedOutput(outputs.some((d: any) => d.id === savedOutput) ? savedOutput : AUTO_DEVICE);
                 } catch (e) {
                     console.error("Error loading native devices:", e);
                 }
@@ -1452,7 +1450,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
                 osc.frequency.setValueAtTime(440, ctx.currentTime);
                 gain.gain.setValueAtTime(0.3, ctx.currentTime);
                 gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.8);
-                if (selectedOutput && (ctx as any).setSinkId) {
+                if (selectedOutput && selectedOutput !== AUTO_DEVICE && (ctx as any).setSinkId) {
                     await (ctx as any).setSinkId(selectedOutput);
                 }
                 osc.start();
@@ -1484,6 +1482,21 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
 
         setDiagRunning(false);
     };
+
+    // What Automatic resolves to right now, kept fresh while the tab is open so
+    // plugging in headphones shows up here.
+    useEffect(() => {
+        if (!isOpen || activeTab !== 'audio') return;
+        let cancelled = false;
+        const refresh = () => {
+            window.electronAPI?.getAudioRoute?.()
+                .then(route => { if (!cancelled) setAudioRoute(route); })
+                .catch(() => { /* older main process or no native module */ });
+        };
+        refresh();
+        const interval = setInterval(refresh, 2000);
+        return () => { cancelled = true; clearInterval(interval); };
+    }, [isOpen, activeTab]);
 
     // Use the native mic test path so device IDs stay consistent with the meeting runtime.
     useEffect(() => {
@@ -2852,11 +2865,11 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
                                                     onClick={() => {
                                                         // Clear stale localStorage so the next meeting starts clean.
                                                         if (deviceFallbackNotice.kind === 'input') {
-                                                            localStorage.removeItem('preferredInputDeviceId');
-                                                            setSelectedInput('default');
+                                                            setDevicePref('input', AUTO_DEVICE);
+                                                            setSelectedInput(AUTO_DEVICE);
                                                         } else {
-                                                            localStorage.removeItem('preferredOutputDeviceId');
-                                                            setSelectedOutput('default');
+                                                            setDevicePref('output', AUTO_DEVICE);
+                                                            setSelectedOutput(AUTO_DEVICE);
                                                         }
                                                         setDeviceFallbackNotice(null);
                                                     }}
@@ -2875,10 +2888,13 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
                                                 options={inputDevices}
                                                 onChange={(id) => {
                                                     setSelectedInput(id);
-                                                    localStorage.setItem('preferredInputDeviceId', id);
+                                                    setDevicePref('input', id);
                                                 }}
-                                                placeholder="Default Microphone"
+                                                placeholder="Automatic (recommended)"
                                             />
+                                            {selectedInput === AUTO_DEVICE && audioRoute?.micName && (
+                                                <p className="text-xs text-text-secondary px-1">Now using: {audioRoute.micName}</p>
+                                            )}
 
                                             <div>
                                                 <div className="flex justify-between text-xs text-text-secondary mb-2 px-1">
@@ -2901,10 +2917,15 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
                                                 options={outputDevices}
                                                 onChange={(id) => {
                                                     setSelectedOutput(id);
-                                                    localStorage.setItem('preferredOutputDeviceId', id);
+                                                    setDevicePref('output', id);
                                                 }}
-                                                placeholder="Default Speakers"
+                                                placeholder="Automatic (recommended)"
                                             />
+                                            <p className="text-xs text-text-secondary px-1">
+                                                {selectedOutput === AUTO_DEVICE
+                                                    ? <>{audioRoute?.outputName ? `Now listening to: ${audioRoute.outputName}. ` : ''}Follows your headphones or speakers, even when you plug them in during a meeting.</>
+                                                    : 'Natively only listens to this device. If you switch to headphones, it will not hear the interviewer. Choose Automatic to follow them.'}
+                                            </p>
 
                                             <div className="mt-2">
                                                 <div className="flex justify-between text-xs text-text-secondary mb-2 px-1">
@@ -2946,7 +2967,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ isOpen, onClose, init
                                                             gainNode.gain.setValueAtTime(0.5, ctx.currentTime);
                                                             gainNode.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 1.0);
 
-                                                            if (selectedOutput && (ctx as any).setSinkId) {
+                                                            if (selectedOutput && selectedOutput !== AUTO_DEVICE && (ctx as any).setSinkId) {
                                                                 try {
                                                                     await (ctx as any).setSinkId(selectedOutput);
                                                                 } catch (e) {

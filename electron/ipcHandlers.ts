@@ -2491,6 +2491,10 @@ export function initializeIpcHandlers(appState: AppState): void {
     return AudioDevices.getOutputDevices();
   });
 
+  safeHandle("get-audio-route", async () => {
+    return appState.getAudioRouteStatus();
+  });
+
   safeHandle("start-audio-test", async (event, deviceId?: string) => {
     await appState.startAudioTest(deviceId);
     return { success: true };
